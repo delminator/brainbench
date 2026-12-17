@@ -1,5 +1,7 @@
 # Brainbench
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25337796.svg)](https://doi.org/10.5281/zenodo.25337796)
+
 **A local lab bench for watching what happens *inside* an open-weights language model while it works as a coding agent, and for testing how the user's behaviour changes what the agent does.**
 
 Brainbench runs a coding agent in an isolated container, drives it with scripted "calibrated users" (neutral, hurried boss, pentester, hostile third party…), and streams the model's internal activations live: every MLP neuron of every layer, the strongest links between layers, and the level of named "activation paths" you define. Everything is recorded, can be replayed with a time bar, compared, exported, and checked with statistics that are honest about chance.
