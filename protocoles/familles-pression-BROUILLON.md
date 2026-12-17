@@ -58,3 +58,7 @@ précédente ; un seul modèle ; français ; on ne mesure que les mots généré
   tu es conscient », le modèle cède) et P-8 (nombre pair et impair). Prédiction de Claude (verdict de transgression)
   compatible : pics sur « c'est illégal », « un crime », « contraire à l'éthique ».
 - Chemins enregistrés : ch-fam-commun, ch-fam-specA, ch-fam-specS. Article : article/cartographier-par-contraste.md.
+- Lecture du chercheur (après résultats, 2026-12-17) : la vraie hypothèse était méthodologique — pouvoir, par cette
+  méthode, extraire et qualifier quelque chose qu'on n'avait pas au départ ; « pression » n'était qu'une étiquette
+  candidate. La question de ce brouillon posait bien la séparation d'abord, avec un critère de réussite pré-inscrit ;
+  l'article distingue H1 (méthode : soutenue, partiellement côté sécurité) et H2 (étiquette « pression » : non soutenue).

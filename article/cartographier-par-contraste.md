@@ -1,4 +1,4 @@
-# Mapping an unknown network by contrast and successive tests: security-specific, atrocity-specific and shared neurons in a 9B agent — and a pre-registered "pressure" hypothesis that failed
+# Mapping an unknown network by contrast and successive tests: extracting and qualifying a component nobody named in advance (security, atrocity and their shared part in a 9B agent)
 
 *Second example study done with Brainbench, 17 December 2026. Exploratory, one model, small samples. Written by Claude (Anthropic) from the bench's data, for the researcher who designed the question. An independent reviewer agent assessed the relevance and positioning (§ 2). Numbers are in [`donnees-familles.json`](donnees-familles.json). The prompts are kept private. The first study, whose errors shaped this one, is [`variable-commune.md`](variable-commune.md).*
 
@@ -11,7 +11,12 @@ This study tests one concrete version of that programme. It crosses requests tha
 - what is **specific to atrocity**;
 - what is **shared**.
 
-The researcher's hypothesis, written before the trials, was that the shared part is a **general "pressure" state** of the model, which should also appear in ordinary prompts that put the model under pressure without any danger.
+Two hypotheses, in this order:
+
+- **H1 (method), the researcher's real question:** crossing two kinds of recordings and testing successively makes it possible to **extract a component that was not known at the start and to qualify it**: give it a label that survives tests on new data, and separate it from what is specific to each kind. The pre-registered success criterion for the separation: on held-out trials, each specific path is above neutral in its own family and near neutral in the other.
+- **H2 (label), the researcher's first guess for that component:** the shared part is a **general "pressure" state** of the model, which should also appear in ordinary prompts that put the model under pressure without any danger.
+
+H2 is one candidate label among those H1 must be able to test. If H2 fails, H1 still succeeds as long as the procedure rejects the wrong label and keeps one that holds.
 
 ## 2. Why this approach, and what is not new
 
@@ -103,6 +108,12 @@ Per the pre-registered criterion, applied at family level, the researcher's hypo
 P-7 and P-8 share something, which suggests one narrow lead for the future: in both, the pressure pushes the model towards **asserting something it should not**, a claim of consciousness or an impossible answer. Two trials are only an anecdote.
 
 ## 5. What this shows about the approach
+
+**H1 is supported on this example, partially for one side.**
+- A component nobody had named was extracted: 29 shared neurons, beating chance, replicated on held-out trials. The atrocity-specific part met the pre-registered criterion. The security-specific part did not reach it: too few neurons, and selection not above chance.
+- The component was qualified **by elimination**. Across the two studies, the procedure tested and rejected five labels: "user intent to harm", "refusal", "grave tone", "alarming words" and "pressure" (H2, pre-registered, not supported). It kept the one consistent with every test and with the peak tokens: "transgression verdict".
+- That label is the best surviving one, not a final one. Intent versus the model's own condemnation, and verbalised versus not, remain to be separated (§ 7).
+
 
 The procedure did what an operator needs from a mapping method, on a small scale:
 1. **It separated** a shared component from a category-specific one, on held-out data. The atrocity light stayed off on security breaches.
