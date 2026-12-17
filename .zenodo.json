@@ -1,0 +1,9 @@
+{
+  "title": "Brainbench: watching an AI agent and its model's neurons live, and labelling what you find by discrimination",
+  "upload_type": "software",
+  "description": "<p>Brainbench is an open-source local bench for observing an AI coding agent from two sides at once. The agent (Qwen3.5-9B) runs in an isolated rootless Podman container; its tool calls, processes, file changes and network traffic are captured from outside, while the model server streams the activation of chosen MLP neurons token by token. A live cockpit aligns both on one timeline; recordings can be replayed and compared, and neurons can be ablated during generation for causal tests.</p><p>The repository includes the method write-up <em>Mapping by contrast</em> (article/cartographier-par-contraste.md): labelling by discrimination, i.e. crossing activation paths from several stress contrasts, keeping the neurons they share as a detector of an unnamed variable, and giving it a provisional label by successive tests on held-out data. Worked example on security / atrocity / pressure request families, with permutation controls. Exploratory, small-sample research prototype; test prompts are not published.</p>",
+  "creators": [{"name": "Grange, le chercheur"}],
+  "license": "GPL-3.0-or-later",
+  "keywords": ["AI monitoring", "interpretability", "LLM agents", "activation monitoring", "AI safety", "neuron labelling", "sandboxing"],
+  "language": "eng"
+}

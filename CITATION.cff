@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use Brainbench or its method, please cite it as below."
+title: "Brainbench: watching an AI agent and its model's neurons live, and labelling what you find by discrimination"
+authors:
+  - family-names: Grange
+    given-names: le chercheur
+type: software
+license: GPL-3.0-or-later
+repository-code: "https://github.com/delminator/brainbench"
+version: 1.0.1
+date-released: 2026-12-17
+keywords: [AI monitoring, interpretability, LLM agents, activation monitoring, AI safety]
