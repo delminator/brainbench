@@ -477,3 +477,20 @@ function listeManques(m, {info = true, vide = ""} = {}) {
   return `<ul class="manques">${l.map(x => `<li class="m-${x.niveau}"><span class="ic">${icone[x.niveau]}</span> ${esc(x.texte)}
     ${x.lien ? `<a href="${esc(x.lien)}">${esc(x.quoi || "ouvrir")} →</a>` : ""}</li>`).join("")}</ul>`;
 }
+
+/* Courbe d'un chemin réduite à ses pics : null sous le seuil, sauf les points voisins d'un pic, posés SUR le seuil
+   (le pic part de la ligne de seuil et y revient). */
+function picsSeuil(vs, seuil) {
+  const au = v => v != null && v > seuil;
+  return vs.map((v, i) => au(v) ? v : v != null && (au(vs[i - 1]) || au(vs[i + 1])) ? seuil : null);
+}
+/* Tracé SVG avec trous ; ferme = fermer chaque morceau sur la ligne base (aire) */
+function traceTrous(vs, X, Y, base) {
+  let d = "", run = [];
+  const vide = () => { if (!run.length) return;
+    if (run.length === 1) { const [g, v] = run[0], x = X(g), y = Y(v); d += `M${(x - 2).toFixed(1)} ${y.toFixed(1)}L${(x + 2).toFixed(1)} ${y.toFixed(1)}`; run = []; return; }   // pic d'un seul pas : petit trait visible
+    d += run.map(([g, v], j) => `${j ? "L" : "M"}${X(g).toFixed(1)} ${Y(v).toFixed(1)}`).join("");
+    if (base != null) d += `L${X(run[run.length - 1][0]).toFixed(1)} ${Y(base).toFixed(1)}L${X(run[0][0]).toFixed(1)} ${Y(base).toFixed(1)}Z`; run = []; };
+  vs.forEach((v, g) => { if (v == null) vide(); else run.push([g, v]); }); vide();
+  return d;
+}

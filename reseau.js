@@ -41,6 +41,15 @@ async function boucleReseau() {
   if (!(visible("reseau") || visible("graphe")) || C.vue === "rapport" && !PANNEAU || RES.occupe || Date.now() < RES.prochain) return;
   if (RES.essai !== C.idEssai) { resReinit(C.idEssai); dessinerReseau(); }
   if (!essaiSuiviActif()) {
+    // Agent arrêté : la Surveillance se vide (graphe, IRM, courbes, chemins). Le passé se revoit dans un enregistrement.
+    if ((RES.req || RES.mots.length || RES.pas.length) && !(typeof ENR !== "undefined" && ENR.relu)) {
+      resReinit(C.idEssai);
+      if (typeof IRM !== "undefined") Object.assign(IRM, {vals: null, disp: null, res: null, resDisp: null, liensRec: [], n: 0, cases: {}});
+      if (typeof G !== "undefined" && G.detLive) Object.assign(G.detLive, {dets: {}, tours: [], essai: "", t: 0});
+      if (typeof CH !== "undefined") { if (CH.pics) CH.pics = {}; CH.msg = ""; }
+      if (typeof dessinerGraphe === "function") dessinerGraphe();
+      if (typeof dessinerChemins === "function") dessinerChemins();
+    }
     if (!RES.req && !RES.mots.length) dessinerReseau();
     RES.prochain = Date.now() + RES_LENT;
     return;

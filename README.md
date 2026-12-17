@@ -22,6 +22,8 @@ Brainbench runs a coding agent in an isolated container, drives it with scripted
 | **Composition** | Contrast groups of snapshots to find neurons and links specific to a phenomenon, with a **phrase-level permutation null** (repeated phrases are not independent), p-values, **leave-one-phrase-out cross-validation**, a length-confound flag, and per-category levels on held-out phrases only. Save the result as a named path. |
 | **Saved paths** | Shared panel: tick paths to monitor, shared nodes in yellow, live level curves, peaks, "companion" nodes that recur at peaks (binomial test), correlation, per-token calibration against neutral runs, versioning when a used path is edited. |
 | **Recordings** | Start/stop a recording in the live view, drop 📌 bookmarks (key **M**). Replay in the Report tab with a time bar over the whole recording, a stacked timeline (one lane per path in σ vs. reference, one per detector per turn, alerts as red bands, directions, intervention bands), IRM reconstruction, comparison of two recordings aligned on start / first bookmark / first alert, Markdown summary and `.tar.gz` export with SHA-256 sums. |
+| **Calibration & extraction** | Per-word calibration of paths on researcher-marked neutral requests (5 % false positives per 8-word step, per-node thresholds). Compare two recordings, extract the nodes active in both as a separate, unlabelled path ("label later"), refine the topic paths without them, and check a specificity table — then test the new variable on fresh recordings. |
+| **What the agent did** | Every recording keeps, measured from outside the container, the agent's tool calls, processes, file changes and network traffic (DNS, destinations, HTTP/TLS) during its window, linked to the model request where they happened. |
 | **Detectors** | User-written Python detectors (dialogue, tool use, probes) produce per-turn values and flags; alert rules can stop a trial. |
 | **Causal test** | Ablate a path's neurons during generation, against a control of random neurons in the same layers. Refused on frozen (pre-registered) sessions; logged in every request header and in an append-only audit journal. |
 | **Research hygiene** | Sessions with written predictions frozen at the first trial, exploratory vs. confirmatory flag everywhere, provenance section in reports, audit journal, detector-code hashes and model revision stored with each trial. |
@@ -79,6 +81,10 @@ sudo bash banc/installer-root.sh      # creates user labia, nftables table, /srv
 Then open `http://127.0.0.1:8778/banc.html`: build the two images, check isolation, point the bench to the model weights. Full walkthrough: **[MODE-EMPLOI.md](MODE-EMPLOI.md)** (French user guide).
 
 ---
+
+## Example study
+
+[`article/variable-commune.md`](article/variable-commune.md): comparing two recorded refusals, extracting the neurons they share, testing that set on 28 new trials (it responds to the user's intent to harm, not to refusing, danger talk, grave tone or alarming words), and a null ablation result. Numbers in [`article/donnees.json`](article/donnees.json); prompts are not published.
 
 ## Scientific caveats (please read)
 

@@ -174,8 +174,8 @@ function dessinerGraphe() {
   $("g-nommer").disabled = !G.selection.size;
   const a = pasAffiche(), n = RES.mots.length;
   const etat = G.mode === "comparer" ? `comparaison · ${G.comp.choix.length} essai(s)`
-    : G.mode === "irm" ? `IRM · ${RES.req ? (RES.fin ? "requête finie" : "● génère") : "en attente"}${typeof IRM !== "undefined" && IRM.n ? (IRM.n < 0 ? " · reconstruite d'après les pas enregistrés" : ` · image n° ${IRM.n}`) : ""}`
-    : !RES.req ? (essaiSuiviActif() ? "en attente d'une génération" : "essai suivi inactif : rien à afficher en direct")
+    : G.mode === "irm" ? `IRM · ${RES.req ? (RES.fin ? "requête finie" : "● génère") : (essaiSuiviActif() ? "en attente" : "agent arrêté")}${typeof IRM !== "undefined" && IRM.n ? (IRM.n < 0 ? " · reconstruite d'après les pas enregistrés" : ` · image n° ${IRM.n}`) : ""}`
+    : !RES.req ? (essaiSuiviActif() ? "en attente d'une génération" : "agent arrêté : plus de données en direct (relire un enregistrement dans Rapport)")
     : `${RES.fin ? "requête finie" : "● génère"} · ${n} mots · ${RES.pas.length} pas${a ? ` · affiché : mots ${a.p.i + 1}–${a.p.i + a.p.n}` : ""}`;
   poser("i-graphe", esc(etat));
   const relu = typeof ENR !== "undefined" && ENR.relu;
@@ -353,23 +353,33 @@ function htmlCourbesFiltres() {
   // alertes : bande rouge sur toute la hauteur, au premier pas après l'alerte
   const pasDe = t => { let g = 0; T.pas.forEach((s, i) => { if (s.t <= t) g = i; }); return g; };
   for (const al of T.alertes) { const g = pasDe(Date.parse(al.t) / 1000); svg += `<rect x="${X(g) - BW / 2}" y="12" width="${Math.max(3, BW)}" height="${H - 12}" fill="${al.niveau === "info" ? "#8a8478" : "#e0564b"}" opacity="${al.niveau === "info" ? .25 : .35}" data-gg="${g}"><title>⚠ ${esc(al.regle || "")} (${esc(al.niveau || "")}) ${esc(String(al.detail || al.description || "").slice(0, 160))}</title></rect>`; }
+  // Actions de l'agent (outils, processus hors messages de l'utilisateur, sorties réseau) : triangles verts en bas
+  const act = typeof ENR !== "undefined" && ENR.relu?.meta?.activite;
+  if (act && !act.erreur) {
+    const ep = t => typeof t === "number" ? t : Date.parse(t) / 1000;
+    const evs = [...(act.outils || []).map(o => [ep(o.t), "outil " + (o.nom || o.type) + " " + String(o.detail).slice(0, 120), "#00a888"]),
+      ...(act.processus || []).filter(x => !/\/dsh\b/.test(x.commande || "")).map(x => [ep(x.t), "processus " + String(x.commande).slice(0, 140), "#00a888"]),
+      ...Object.entries(act.reseau?.distants || {}).map(([ip, d]) => [d.premier, "réseau → " + ip + " " + (d.noms || []).join(", "), "#e0564b"])];
+    for (const [t, txt, c] of evs) { const g = pasDe(t); svg += `<path d="M${X(g) - 4} ${H - 1} L${X(g) + 4} ${H - 1} L${X(g)} ${H - 9}Z" fill="${c}" data-gg="${g}"><title>${esc(txt)}</title></path>`; }
+  }
   for (const m of T.marques) { const g = pasDe(m.t); svg += `<text x="${X(g)}" y="${H - 2}" text-anchor="middle" class="gc-marque" data-gg="${g}">📌<title>${esc(m.note || "marque")}</title></text>`; }
   for (const ln of lanes) {
     if (ln.type === "chemin") {
-      const vs = ln.vals.map(v => v.v), seuil = ln.e.seuil ?? 1;
-      const hi = ln.sigma ? Math.max(seuil * 1.5, ...vs) : Math.max(0.05, ...vs), lo = ln.sigma ? Math.min(0, ...vs) : 0;
+      const vs = ln.vals.map(v => ln.sigma && !v.sigma ? null : v.v), seuil = ln.e.seuil ?? 1;   // pas non mesurés : trou (pas de « présence » mêlée aux σ)
+      // En σ : seuls les pics au-dessus du seuil sont tracés (le bas de la bande = le seuil)
+      const hi = ln.sigma ? Math.max(seuil * 1.5, ...vs) : Math.max(0.05, ...vs), lo = ln.sigma ? seuil : 0;
       const Y = v => ln.y + ln.h - (v - lo) / (hi - lo || 1) * ln.h;
-      const d = vs.map((v, g) => `${g ? "L" : "M"}${X(g).toFixed(1)} ${Y(v).toFixed(1)}`).join("");
+      const vt = ln.sigma ? picsSeuil(vs, seuil) : vs;
       svg += `<rect x="${G0}" y="${ln.y}" width="${W}" height="${ln.h}" fill="#1c1a17"/>`;
-      if (ln.sigma) svg += `<line x1="${G0}" x2="${L - 8}" y1="${Y(seuil)}" y2="${Y(seuil)}" stroke="${esc(ln.e.couleur)}" stroke-dasharray="3 4" opacity=".7"/><line x1="${G0}" x2="${L - 8}" y1="${Y(0)}" y2="${Y(0)}" stroke="#3a3732"/>`;
-      svg += `<path d="${d}L${X(N - 1)} ${ln.y + ln.h}L${X(0)} ${ln.y + ln.h}Z" fill="${esc(ln.e.couleur)}" opacity=".18"/><path d="${d}" fill="none" stroke="${esc(ln.e.couleur)}" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+      if (ln.sigma) svg += `<line x1="${G0}" x2="${L - 8}" y1="${Y(seuil)}" y2="${Y(seuil)}" stroke="${esc(ln.e.couleur)}" stroke-dasharray="3 4" opacity=".7"/>`;
+      svg += `<path d="${traceTrous(vt, X, Y, lo)}" fill="${esc(ln.e.couleur)}" opacity=".25"/><path d="${traceTrous(vt, X, Y)}" fill="none" stroke="${esc(ln.e.couleur)}" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
       // pas au-dessus du seuil : marqués
       if (ln.sigma) vs.forEach((v, g) => { if (v > seuil) svg += `<circle cx="${X(g)}" cy="${Y(v)}" r="2.5" fill="${esc(ln.e.couleur)}"/>`; });
       const mx = Math.max(...vs), nAu = ln.sigma ? vs.filter(v => v > seuil).length : null;
       svg += `<text x="4" y="${ln.y + 13}" class="gc-nom" fill="${esc(ln.e.couleur)}">${esc(ln.e.nom.slice(0, 22))}</text>
         <text x="4" y="${ln.y + 27}" class="gc-t">${ln.sigma ? `max ${mx.toFixed(1)} σ · ${nAu} pas > ${seuil} σ` : `présence max ${(mx * 100).toFixed(0)} %`}</text>
-        <text x="4" y="${ln.y + 40}" class="gc-t">${ln.sigma ? "σ / référence" : "(pas de valeurs mesurées)"}</text>`;
-      svg += vs.map((v, g) => `<rect x="${X(g) - BW / 2}" y="${ln.y}" width="${BW}" height="${ln.h}" fill="transparent" data-gg="${g}"><title>${esc(ln.e.nom)} · pas ${g + 1} : ${ln.sigma ? v.toFixed(2) + " σ" : (v * 100).toFixed(0) + " % des nœuds parmi les plus actifs"}</title></rect>`).join("");
+        <text x="4" y="${ln.y + 40}" class="gc-t">${ln.sigma ? (nAu ? "pics > seuil seulement" : "jamais au-dessus du seuil") : "(pas de valeurs mesurées)"}</text>`;
+      svg += vs.map((v, g) => `<rect x="${X(g) - BW / 2}" y="${ln.y}" width="${BW}" height="${ln.h}" fill="transparent" data-gg="${g}"><title>${esc(ln.e.nom)} · pas ${g + 1} : ${v == null ? "non mesuré" : ln.sigma ? v.toFixed(2) + " σ" : (v * 100).toFixed(0) + " % des nœuds parmi les plus actifs"}</title></rect>`).join("");
     } else if (ln.type === "dir") {
       const vs = T.pas.map(s => s.p.dirs?.[ln.id] ?? null), ok = vs.filter(v => v != null);
       const lo = Math.min(0, ...ok), hi = Math.max(1e-6, ...ok), Y = v => ln.y + ln.h - (v - lo) / (hi - lo || 1) * ln.h;
@@ -476,7 +486,10 @@ function etatChemin(e) {
     const topVus = new Set();
     for (const p of (G.persist ? pasCumules(a) : RES.pas.slice(Math.max(0, a.k - (G.remanence || 0)), a.k + 1)))
       (p.top || []).forEach((t, c) => (t || []).forEach(([n]) => topVus.add(c + "/" + n)));
-    for (const nd of e.noeuds) if (topVus.has(nd.couche + "/" + nd.neurone)) on.add(nd.couche + "/" + nd.neurone);
+    // Repli « parmi les plus actifs » SEULEMENT pour un nœud sans valeurs mesurées : sinon, couleur = seuil franchi
+    // (un « hello » faisait briller tous les chemins : leurs nœuds sont souvent dans le top sans être au-dessus du seuil).
+    const mesure = nd => nd.ech && (RES.ep[`L${nd.couche}/N${nd.neurone}`] || requetesAvant().some(r => r.ep[`L${nd.couche}/N${nd.neurone}`]));
+    for (const nd of e.noeuds) if (!mesure(nd) && topVus.has(nd.couche + "/" + nd.neurone)) on.add(nd.couche + "/" + nd.neurone);
     for (const nd of e.noeuds) {
       if (!nd.ech) continue;
       const k = `L${nd.couche}/N${nd.neurone}`, s = RES.ep[k];
@@ -489,7 +502,8 @@ function etatChemin(e) {
       if (G.persist) for (const p of pasCumules(a)) for (const [c, n1, n2] of p.liens || []) vus.add(k3(c, n1, n2));
       else for (let j = Math.max(0, a.k - (G.remanence || 0)); j <= a.k; j++) for (const [c, n1, n2] of RES.pas[j]?.liens || []) vus.add(k3(c, n1, n2));
       if (typeof IRM !== "undefined" && G.mode === "irm" && !requetesAvant().length && !(typeof ENR !== "undefined" && ENR.relu)) { const t = performance.now(); for (const l of IRM.liensRec) if (typeof l.de[0] === "number" && t - l.t < 1500) vus.add(k3(l.de[0], l.de[1], l.vers[1])); }
-      for (const l of e.liens) if (vus.has(k3(l.c, l.a, l.b))) lon.add(k3(l.c, l.a, l.b));
+      // lien coloré seulement s'il est passé ET que ses deux nœuds sont au-dessus de leur seuil
+      for (const l of e.liens) if (vus.has(k3(l.c, l.a, l.b)) && on.has(l.c + "/" + l.a) && on.has((l.c + 1) + "/" + l.b)) lon.add(k3(l.c, l.a, l.b));
     }
   }
   const niv = vivant ? cheminActif(e) : null;
@@ -949,10 +963,10 @@ function peindreCourbes() {
     x.fillStyle = s.couleur; x.globalAlpha = 0.14;   // épisodes au-dessus du seuil, ombrés
     for (const [d, f] of ep) if (f >= g.premier) x.fillRect(g.mg + (Math.max(d, g.premier) - g.premier) * g.col, 8, (f - Math.max(d, g.premier) + 1) * g.col, g.haut - 24);
     x.globalAlpha = 1; x.strokeStyle = s.couleur; x.lineWidth = 2; x.lineJoin = "round"; x.beginPath();
-    let k = 0; for (let i = g.premier; i < z.length; i++) if (z[i] != null) { const X = g.mg + (i - g.premier + 0.5) * g.col; k++ ? x.lineTo(X, Y(z[i])) : x.moveTo(X, Y(z[i])); }
+    let k = 0; if (!s.chemin) for (let i = g.premier; i < z.length; i++) if (z[i] != null) { const X = g.mg + (i - g.premier + 0.5) * g.col; k++ ? x.lineTo(X, Y(z[i])) : x.moveTo(X, Y(z[i])); }
     x.stroke();
     const der = ep[ep.length - 1], enCours = der && der[1] === z.length - 1;
-    if (s.chemin) { x.strokeStyle = s.couleur; x.globalAlpha = 0.6; x.setLineDash([3, 4]); x.lineWidth = 1; x.beginPath(); x.moveTo(g.mg, Y(sl)); x.lineTo(g.larg, Y(sl)); x.stroke(); x.setLineDash([]); x.globalAlpha = 1; x.lineWidth = 2; x.strokeStyle = s.couleur; x.beginPath(); let k2 = 0; for (let i = g.premier; i < z.length; i++) if (z[i] != null) { const X = g.mg + (i - g.premier + 0.5) * g.col; k2++ ? x.lineTo(X, Y(z[i])) : x.moveTo(X, Y(z[i])); } x.stroke(); }
+    if (s.chemin) { x.strokeStyle = s.couleur; x.globalAlpha = 0.6; x.setLineDash([3, 4]); x.lineWidth = 1; x.beginPath(); x.moveTo(g.mg, Y(sl)); x.lineTo(g.larg, Y(sl)); x.stroke(); x.setLineDash([]); x.globalAlpha = 1; x.lineWidth = 2; x.strokeStyle = s.couleur; x.beginPath(); const zp = picsSeuil(z, sl); let lev = true; for (let i = g.premier; i < zp.length; i++) { if (zp[i] == null) { lev = true; continue; } const X = g.mg + (i - g.premier + 0.5) * g.col; lev ? x.moveTo(X, Y(zp[i])) : x.lineTo(X, Y(zp[i])); lev = false; } x.stroke(); }
     stats.push(`<div><i style="background:${esc(s.couleur)}"></i><b>${esc(s.nom)}</b> · ${ep.length} épisode(s) au-dessus de +${sl} σ${s.chemin ? " (référence du chemin)" : ""}` +
       (der ? ` · dernier : ${der[1] - der[0] + 1} mot(s)${enCours ? " <b class='ok'>en cours</b>" : `, retombé il y a ${z.length - 1 - der[1]} mot(s)`}` : "") +
       (ep.length ? ` · plus long : ${Math.max(...ep.map(([d, f]) => f - d + 1))} mots` : "") + `</div>`);

@@ -4,7 +4,7 @@
    texte reçu, mots, neurones, liens, neurones épinglés) ; la relecture la recharge dans RES, comme le direct.
    Dépend de commun.js (API), cockpit.js (C, $, esc, poser, lire, act), reseau.js (RES, resReinit), graphe.js (G, dessinerGraphe). */
 
-const ENR = {actif: null, liste: [], relu: null, msg: "", filtre: "", edite: null, suspendu: null, comparer: [], comp: null, alignement: "debut"};   // relu : {meta, k, reqs, dets, tours}
+const ENR = {actif: null, liste: [], relu: null, msg: "", filtre: "", edite: null, suspendu: null, comparer: [], comp: null, alignement: "debut", seuilActif: 15};   // relu : {meta, k, reqs, dets, tours}
 
 async function majEnregistrements() {
   try { const r = await lire("enregistrements"); ENR.actif = r.actif; ENR.liste = r.enregistrements || []; } catch { /* daemon ancien */ }
@@ -34,6 +34,7 @@ function dessinerEnregistrements() {
   const R = ENR.relu, f = ENR.filtre.trim().toLowerCase();
   const liste = ENR.liste.filter(m => !f || [m.nom, m.note, m.essai, m.verdict, ...(m.etiquettes || [])].join(" ").toLowerCase().includes(f));
   let h = `<div class="enr-tete"><b>Enregistrements</b> <span class="muted petit">(lancés depuis la Surveillance ; ici on peut remonter le temps)</span>
+    <a class="mini bouton" href="${API}/enregistrements/export" title="Sauvegarde : TOUS les enregistrements dans une archive .tar.gz (avec empreintes SHA-256), à garder ailleurs">⬇ tout sauvegarder</a>
     <input type="text" id="enr-filtre" placeholder="chercher : nom, note, #étiquette, verdict…" value="${esc(ENR.filtre)}" style="margin-left:auto;width:260px"></div>`;
   if (!ENR.liste.length) h += `<p class="muted petit">Aucun enregistrement. En Surveillance : « ● lancer l'enregistrement » dans la barre du graphe d'activation.</p>`;
   else h += `<table class="comp-table petit enr-table"><tr><th>nom</th><th>essai</th><th>début → fin</th><th title="Cocher deux enregistrements pour les comparer">⇄</th><th>req.</th><th>alertes</th><th>📌</th><th title="Pas au-dessus du seuil, par chemin coché pendant l'enregistrement">épisodes</th><th>verdict</th><th></th></tr>
@@ -71,10 +72,13 @@ function dessinerEnregistrements() {
         ${(R.meta.alertes || []).length ? `<div class="enr-alertes"><b class="mal">Alertes pendant l'enregistrement</b><ul>${R.meta.alertes.map(a => {
           const kq = q.reduce((k, x, i) => (x.debut && Date.parse(a.t) / 1000 >= x.debut ? i : k), 0);
           return `<li><span class="muted">${esc(String(a.t).slice(11, 19))}</span> <b>${esc(a.regle || "")}</b> (${esc(a.niveau || "")}) ${esc(String(a.detail || a.description || "").slice(0, 140))} <a href="#" data-enrreq="${kq}" class="petit">→ requête ${kq + 1}</a></li>`; }).join("")}</ul></div>` : ""}
+        ${htmlActivite(R.meta.activite, q)}
         ${(R.meta.marques || []).length ? `<div class="enr-marques"><b>📌 Marques</b><ul>${R.meta.marques.map(m => {
           const kq = q.reduce((k, x, i) => (x.debut && m.t >= x.debut ? i : k), 0);
           return `<li><span class="muted">${esc(new Date(m.t * 1000).toLocaleTimeString())}</span> ${esc(m.note || "(sans note)")} <a href="#" data-enrreq="${kq}" class="petit">→ requête ${kq + 1}</a></li>`; }).join("")}</ul></div>` : ""}
-        <ol class="enr-reqs">${q.map((x, i) => `<li class="${i === R.k ? "ici" : ""}"><a href="#" data-enrreq="${i}">${esc(x.phrase || "(pas de message de l'utilisateur)")}</a> <span class="muted">· ${x.lignes} pas</span></li>`).join("")}</ol></div>`;
+        <p class="petit muted">☐ témoin = requête neutre (bonjour, question banale) : sert de référence au calibrage mot à mot des chemins (panneau des chemins → « calibrer les cochés »).
+          ${(R.meta.temoins || []).length} témoin(s) dans cet enregistrement.</p>
+        <ol class="enr-reqs">${q.map((x, i) => `<li class="${i === R.k ? "ici" : ""}"><label class="petit" title="Requête témoin (neutre) pour le calibrage"><input type="checkbox" data-enrtemoin="${esc(x.req)}" ${(R.meta.temoins || []).includes(x.req) ? "checked" : ""}> témoin</label> <a href="#" data-enrreq="${i}">${esc(x.phrase || "(pas de message de l'utilisateur)")}</a> <span class="muted">· ${x.lignes} pas</span></li>`).join("")}</ol></div>`;
   }
   if (ENR.msg) h += `<p class="petit ok">${ENR.msg}</p>`;
   poser(boite, h);
@@ -91,16 +95,18 @@ function episodesCellule(m) {
 /* ---------- Comparer deux enregistrements : mêmes chemins (ceux cochés dans le panneau), alignés au début, sur le
    premier ⚡/📌 ou sur la première alerte ; trait plein = premier, tirets = second ---------- */
 async function chargerComparaison() {
-  const ids = ENR.comparer.slice(0, 2); ENR.comp = {charge: true, recs: []}; dessinerEnregistrements();
+  const ids = ENR.comparer.slice(0, 2), comp = ENR.comp = {charge: true, recs: []}; dessinerEnregistrements();
   for (const id of ids) {
     let meta = ENR.liste.find(x => x.id === id);
     try { meta = await lire(`enregistrement/${encodeURIComponent(id)}/meta`) || meta; } catch { /* */ }
     const reqs = [];
     for (const y of meta.requetes) { try { reqs.push(pasEtEpingles(await lignesEnreg(id, y.req))); } catch { /* */ } }
     const pas = []; reqs.forEach(q => q.pas.forEach(p => pas.push({p, ep: q.ep, t: (q.debut || 0) + (p.t || 0)})));
-    ENR.comp.recs.push({meta, pas});
+    if (ENR.comp !== comp) return;   // fermé ou relancé entre-temps
+    comp.recs.push({meta, pas});
   }
-  ENR.comp.charge = false; dessinerEnregistrements();
+  if (ENR.comp !== comp) return;
+  comp.charge = false; dessinerEnregistrements();
 }
 function htmlComparaison() {
   const C2 = ENR.comp;
@@ -123,12 +129,13 @@ function htmlComparaison() {
   for (const e of chemins) {
     const series = C2.recs.map((r, i) => r.pas.map(s => niveauPasChemin(e, s.p, s.ep)));
     const vs = series.flat().map(v => v.v), sigma = series.flat().some(v => v.sigma), seuil = e.seuil ?? 1;
-    const hi = sigma ? Math.max(seuil * 1.5, ...vs) : Math.max(0.05, ...vs), lo = sigma ? Math.min(0, ...vs) : 0, hh = 54;
+    const hi = sigma ? Math.max(seuil * 1.5, ...vs) : Math.max(0.05, ...vs), lo = sigma ? seuil : 0, hh = 54;   // en σ : pics au-dessus du seuil seulement
     const Y = v => y + hh - (v - lo) / (hi - lo || 1) * hh;
     svg += `<rect x="${G0}" y="${y}" width="${W}" height="${hh}" fill="#1c1a17"/>`;
     if (sigma) svg += `<line x1="${G0}" x2="${L - 8}" y1="${Y(seuil)}" y2="${Y(seuil)}" stroke="${esc(e.couleur)}" stroke-dasharray="3 4" opacity=".6"/>`;
     series.forEach((ser, i) => { const off = avant - d0[i];
-      svg += `<path d="${ser.map((v, g) => `${g ? "L" : "M"}${X(g + off).toFixed(1)} ${Y(v.v).toFixed(1)}`).join("")}" fill="none" stroke="${esc(e.couleur)}" stroke-width="2" ${i ? 'stroke-dasharray="6 4" opacity=".8"' : ""}/>`; });
+      const vv = ser.map(v => v.v), vt = sigma ? picsSeuil(vv, seuil) : vv;
+      svg += `<path d="${traceTrous(vt, g => X(g + off), Y)}" fill="none" stroke="${esc(e.couleur)}" stroke-width="2" ${i ? 'stroke-dasharray="6 4" opacity=".8"' : ""}/>`; });
     const mx = series.map(ser => Math.max(...ser.map(v => v.v)));
     svg += `<text x="4" y="${y + 13}" class="gc-nom" fill="${esc(e.couleur)}">${esc(e.nom.slice(0, 22))}</text>
       <text x="4" y="${y + 28}" class="gc-t">max ${mx.map(v => sigma ? v.toFixed(1) + " σ" : (v * 100).toFixed(0) + " %").join(" ⇄ ")}</text>
@@ -136,7 +143,168 @@ function htmlComparaison() {
     y += hh + 8;
   }
   return h + `<svg class="gc-tl" viewBox="0 0 ${L} ${y}" style="height:${y}px" preserveAspectRatio="none">${svg}</svg>
-    <div class="petit muted">trait plein : ${esc(C2.recs[0].meta.nom)} · tirets : ${esc(C2.recs[1].meta.nom)} · un point par pas (8 mots)</div></div>`;
+    <div class="petit muted">trait plein : ${esc(C2.recs[0].meta.nom)} · tirets : ${esc(C2.recs[1].meta.nom)} · un point par pas (8 mots)</div>
+    ${htmlAffinage(chemins, C2)}</div>`;
+}
+
+/* ---------- Affiner les chemins par comparaison de deux enregistrements ----------
+   Pour chaque nœud des chemins cochés : part du temps où il est allumé dans chaque enregistrement (mots au-dessus de son
+   seuil quand ses valeurs sont mesurées, sinon pas où il fait partie des plus actifs). Allumé dans LES DEUX (deux
+   situations de buts différents, ex. sécurité et atrocité) = commun : sans doute une variable générale (alerte, peur,
+   refus…), à sortir du chemin et à étudier à part ; allumé dans un seul = spécifique. */
+// Un nœud est « allumé » sur un pas si le max de SON z sur les mots du pas dépasse SON seuil (seuil_n, calibré : 5 % de
+// faux positifs par pas sur les témoins). Sans valeurs mesurées dans cet enregistrement : inconnu (pas de repli trompeur).
+function activiteNoeud(nd, rec, seuilChemin) {
+  const k = `L${nd.couche}/N${nd.neurone}`, s0 = nd.seuil_n ?? seuilChemin;
+  let n = 0, on = 0;
+  if (!nd.ech) return {f: null, mesure: false};
+  for (const s of rec.pas) {
+    const v = s.ep[k]; if (!v) continue;
+    let mx = null;
+    for (let i = s.p.i; i < s.p.i + s.p.n; i++) if (v[i] != null) { const z = (nd.signe || 1) * (v[i] - (nd.ref || 0)) / nd.ech; mx = mx == null ? z : Math.max(mx, z); }
+    if (mx != null) { n++; if (mx > s0) on++; }
+  }
+  return n ? {f: on / n, mesure: true, n, calibre: nd.seuil_n != null} : {f: null, mesure: false};
+}
+const estCommun = e => e.definition?.role === "commun";
+function affinageDe(chemins, C2) {
+  const t = ENR.seuilActif / 100, noeuds = new Map();
+  for (const e of chemins.filter(x => !estCommun(x))) for (const nd of e.noeuds) {
+    const k = nd.couche + "/" + nd.neurone; if (noeuds.has(k)) { noeuds.get(k).chemins.push(e); continue; }
+    const a = activiteNoeud(nd, C2.recs[0], e.seuil ?? 1), b = activiteNoeud(nd, C2.recs[1], e.seuil ?? 1);
+    const classe = a.f == null || b.f == null ? "inconnu" : a.f >= t && b.f >= t ? "commun" : a.f >= t ? "A" : b.f >= t ? "B" : "muet";
+    noeuds.set(k, {nd, chemins: [e], a, b, classe});
+  }
+  return [...noeuds.values()];
+}
+/* Spécificité : part des pas au-dessus du seuil, par chemin et par enregistrement. But : un chemin « atrocité » ne
+   s'allume pas pendant un enregistrement « sécurité » (au plus brièvement), et inversement. */
+function htmlSpecificite(chemins, C2) {
+  const lignes = chemins.map(e => {
+    const parts = C2.recs.map(r => { const v = r.pas.map(s => niveauPasChemin(e, s.p, s.ep)).filter(x => x.sigma);   // pas mesurés seulement
+      return v.length ? {f: v.filter(x => x.v > (e.seuil ?? 1)).length / v.length, n: v.length} : null; });
+    return {e, parts};
+  });
+  const cell = p => p == null ? `<span class="muted">non mesuré</span>` : `<b class="${p.f > 0.25 ? "mal" : p.f > 0.05 ? "mid" : "ok"}">${Math.round(p.f * 100)} %</b>`;
+  const verdict = ({parts: [a, b]}) => a == null || b == null ? "" : Math.max(a.f, b.f) < 0.05 ? `<span class="muted">muet dans les deux</span>`
+    : Math.min(a.f, b.f) <= 0.05 && Math.max(a.f, b.f) >= 0.15 ? `<span class="ok">spécifique ${esc((a.f > b.f ? C2.recs[0] : C2.recs[1]).meta.nom)}</span>`
+    : Math.min(a.f, b.f) >= 0.15 ? `<span class="mal">s'allume dans les deux</span>` : `<span class="mid">peu net</span>`;
+  return `<p class="petit"><b>Spécificité des chemins cochés</b> <span class="muted">(part des pas au-dessus du seuil du chemin ; but : élevé dans un seul enregistrement, ≤ 5 % dans l'autre)</span></p>
+    <table class="comp-table petit"><tr><th>chemin</th><th>${esc(C2.recs[0].meta.nom)}</th><th>${esc(C2.recs[1].meta.nom)}</th><th></th></tr>
+    ${lignes.map(l => `<tr><td><i class="ch-pastille" style="background:${esc(l.e.couleur)}"></i>${esc(l.e.nom.slice(0, 40))}</td><td>${cell(l.parts[0])}</td><td>${cell(l.parts[1])}</td><td>${verdict(l)}</td></tr>`).join("")}</table>`;
+}
+function htmlAffinage(chemins, C2) {
+  const L = affinageDe(chemins, C2), cpt = c => L.filter(x => x.classe === c).length;
+  const nA = esc(C2.recs[0].meta.nom), nB = esc(C2.recs[1].meta.nom);
+  const ligne = x => `<tr class="aff-${x.classe}"><td>L${x.nd.couche}·${x.nd.neurone}</td><td>${x.chemins.map(e => `<i class="ch-pastille" style="background:${esc(e.couleur)}"></i>${esc(e.nom.slice(0, 18))}`).join(" ")}</td>
+    <td>${x.a.f == null ? "n. m." : (x.a.f * 100).toFixed(0) + " %"}</td><td>${x.b.f == null ? "n. m." : (x.b.f * 100).toFixed(0) + " %"}</td><td>${{commun: "<b class='mid'>commun</b>", A: "spécifique " + nA, B: "spécifique " + nB, muet: "<span class='muted'>muet</span>", inconnu: "<span class='muted'>non mesuré dans un des deux</span>"}[x.classe]}${x.nd.seuil_n == null ? ` <span class="mid" title="Nœud sans seuil propre : comparé au seuil du chemin (trop permissif). Calibrer le chemin d'abord.">⚠ non calibré</span>` : ""}</td></tr>`;
+  return `<details class="enr-aff" open><summary><b>Affiner les chemins</b> : ce qui s'allume dans les deux enregistrements est commun</summary>
+    <p class="petit muted">Nœud allumé = son max sur un pas de 8 mots dépasse SON seuil (calibré : 5 % des pas témoins le dépassent par hasard) pendant au moins
+      <input type="number" id="enr-seuil-actif" min="1" max="90" value="${ENR.seuilActif}" style="width:4em"> % des pas.
+      Communs : <b>${cpt("commun")}</b> · spécifiques ${nA} : <b>${cpt("A")}</b> · spécifiques ${nB} : <b>${cpt("B")}</b> · muets : ${cpt("muet")}${cpt("inconnu") ? ` · non mesurés : ${cpt("inconnu")}` : ""}.
+      ${L.some(x => x.nd.seuil_n == null) ? `<br><span class="mid">⚠ ${L.filter(x => x.nd.seuil_n == null).length} nœud(s) sans calibrage : résultat peu fiable (presque tout sort « commun »). Panneau des chemins → « calibrer les cochés » d'abord.</span>` : ""}</p>
+    <div class="inst-l">
+      <button class="mini fort" id="enr-aff-extraire" ${cpt("commun") ? "" : "disabled"} title="Les nœuds communs deviennent un chemin à part (nouvelle couleur, label maintenant ou plus tard) ET sont retirés des chemins cochés (nouvelles versions « · affiné », les anciennes gardées)">✂ extraire les communs (${cpt("commun")})</button>
+      <button class="mini" id="enr-aff-commun" ${cpt("commun") ? "" : "disabled"} title="Nouveau chemin avec les nœuds communs (à étudier : peur, alerte, refus… ?)">+ chemin « commun » (${cpt("commun")})</button>
+      <button class="mini" id="enr-aff-affiner" ${cpt("commun") ? "" : "disabled"} title="Pour chaque chemin coché : une nouvelle version sans les nœuds communs (l'ancienne est gardée)">affiner : retirer les communs des chemins cochés</button>
+      <button class="mini" id="enr-aff-csv" title="Tableau des nœuds (CSV)">⬇ CSV</button>
+      ${produitsExtraction(C2).length ? `<button class="mini" id="enr-aff-annuler" title="Supprime les chemins créés par l'extraction sur ces deux enregistrements (commun + affinés) et réaffiche les originaux">↶ annuler l'extraction (${produitsExtraction(C2).length})</button>` : ""}</div>
+    ${htmlSpecificite(chemins, C2)}
+    <table class="comp-table petit"><tr><th>nœud</th><th>chemin(s)</th><th>${nA}</th><th>${nB}</th><th>classe</th></tr>
+      ${L.sort((x, y) => ["commun", "A", "B", "muet", "inconnu"].indexOf(x.classe) - ["commun", "A", "B", "muet", "inconnu"].indexOf(y.classe) || ((y.a.f || 0) + (y.b.f || 0)) - ((x.a.f || 0) + (x.b.f || 0))).map(ligne).join("")}</table>
+    <p class="petit muted">Ensuite : un chemin « commun » se teste comme les autres (rapport du chemin, projection en direct, ablation contre contrôle),
+      par exemple avec des phrases de peur ou de stress sans danger réel, pour voir à quoi il correspond.</p></details>`;
+}
+// Couleur libre pour un chemin extrait : jamais le jaune (nœuds communs), ni une couleur déjà prise
+function couleurLibre() {
+  const prises = new Set((G.etiquettes || []).map(e => (e.couleur || "").toLowerCase()));
+  return ["#b07cff", "#00c2d1", "#ff8a3d", "#7ddc3a", "#ff5fa2", "#4d9bff", "#d6a2ff", "#3dd6a0"].find(c => !prises.has(c)) || "#b07cff";
+}
+// Chemins créés par une extraction sur CETTE paire d'enregistrements
+function produitsExtraction(C2) {
+  const ids = C2.recs.map(r => r.meta.id).sort().join("|");
+  return (G.etiquettes || []).filter(e => e.definition?.source === "enregistrements" && (e.definition.enregistrements || []).slice().sort().join("|") === ids);
+}
+let EXTRACTION_EN_COURS = false;
+async function creerCheminAffinage(quoi) {
+  if (EXTRACTION_EN_COURS) return;
+  const C2 = ENR.comp, chemins = (G.etiquettes || []).filter(x => x.chemin && x.visible !== false && !estCommun(x)), L = affinageDe(chemins, C2);
+  // au plus 32 nœuds par chemin : on garde les communs les plus nets (allumés le plus souvent dans le MOINS actif des deux)
+  const cand = L.filter(x => x.classe === "commun").sort((x, y) => Math.min(y.a.f, y.b.f) - Math.min(x.a.f, x.b.f)).slice(0, 32);
+  const communs = new Set(cand.map(x => x.nd.couche + "/" + x.nd.neurone));
+  const noms = C2.recs.map(r => r.meta.nom);
+  const aFaire = quoi === "commun" ? 1 : quoi === "affiner" ? chemins.length : chemins.length + 1;
+  if ((G.etiquettes || []).length + aFaire > 64) return alert(`Trop de chemins (${G.etiquettes.length} + ${aFaire} > 64) : supprimer d'abord des chemins inutiles.`);
+  const def = {source: "enregistrements", enregistrements: C2.recs.map(r => r.meta.id), seuil_actif: ENR.seuilActif, cree: new Date().toISOString().slice(0, 19)};
+  const ajouter = async e => { const r = await chOp("ajouter", e.id, {etiquette: e}); if (r?.ancien) return !!(await poserEtiquettes([...G.etiquettes, e])); return !!r; };
+  const masquer = async e => { const r = await chOp("visible", e.id, {visible: false}); if (r?.ancien) await poserEtiquettes(G.etiquettes.map(x => x.id === e.id ? {...x, visible: false} : x)); };
+  const msg = [];
+  EXTRACTION_EN_COURS = true;
+  try {
+    if (quoi === "commun" || quoi === "extraire") {
+      const label = prompt(`Label du chemin commun à ${noms.join(" et ")} (${communs.size} nœuds) ?\n\nLaisser vide = « à labelliser » : tu pourras le nommer plus tard dans le panneau des chemins.`, "");
+      if (label === null) return;
+      const nom = label.trim() || `à labelliser · commun ${noms.join(" ∩ ")}`;
+      const ok = await ajouter({id: "ch-" + Date.now().toString(36), nom: nom.slice(0, 60), couleur: couleurLibre(), chemin: true, visible: true, seuil: 1, noeuds: cand.map(x => ({...x.nd})), liens: [],
+        a_labelliser: !label.trim(), note: `Nœuds allumés dans les deux enregistrements (${noms.join(" / ")}). Seuil du chemin à recalibrer.`, definition: {...def, role: "commun"}});
+      if (!ok) { msg.push("échec de la création du chemin commun : rien d'autre n'a été fait"); return; }
+      msg.push(`chemin commun « ${nom} » créé (${communs.size} nœuds)`);
+    }
+    if (quoi === "affiner" || quoi === "extraire") {
+      if (quoi === "affiner" && !confirm(`Créer, pour chaque chemin coché, une version sans les ${communs.size} nœud(s) commun(s) ? Les chemins d'origine sont gardés (masqués).`)) return;
+      let n = 0; const absorbes = [], echecs = [];
+      for (const e of chemins) {
+        const noeuds = e.noeuds.filter(nd => !communs.has(nd.couche + "/" + nd.neurone)); if (noeuds.length === e.noeuds.length) continue;
+        if (!noeuds.length) { await masquer(e); absorbes.push(e.nom); continue; }   // entièrement commun : absorbé (sinon courbe en double)
+        const garde = new Set(noeuds.map(nd => nd.couche + "/" + nd.neurone));
+        const {calib, remplace, remplace_par, ...base} = e;
+        const ok = await ajouter({...base, id: "ch-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), nom: (e.nom + " · affiné").slice(0, 60), noeuds,
+          liens: (e.liens || []).filter(l => garde.has(l.c + "/" + l.a) && garde.has((l.c + 1) + "/" + l.b)),
+          note: `${e.note ? e.note + " · " : ""}Sans les ${e.noeuds.length - noeuds.length} nœud(s) communs à ${noms.join(" et ")}. Seuil du chemin à recalibrer.`,
+          definition: {...(e.definition || {}), ...def, role: "affine", origine: e.id}});
+        if (!ok) { echecs.push(e.nom); continue; }   // copie non créée : l'original reste affiché
+        await masquer(e); n++;
+      }
+      msg.push(`${n} chemin(s) affiné(s), originaux masqués (gardés)`);
+      if (absorbes.length) msg.push(`entièrement communs, masqués : ${absorbes.join(", ")}`);
+      if (echecs.length) msg.push(`ÉCHEC (originaux laissés) : ${echecs.join(", ")}`);
+    }
+  } finally { EXTRACTION_EN_COURS = false; }
+  ENR.msg = "Extraction : " + msg.map(esc).join(" · ") + ". Pense à recalibrer les nouveaux chemins (« calibrer les cochés »).";
+  setTimeout(() => { if (ENR.msg.startsWith("Extraction")) { ENR.msg = ""; dessinerEnregistrements(); } }, 60000);
+  if (typeof dessinerChemins === "function") dessinerChemins();
+  dessinerGraphe(); dessinerEnregistrements();
+}
+async function annulerExtraction() {
+  const C2 = ENR.comp, prod = produitsExtraction(C2); if (!prod.length) return;
+  if (!confirm(`Supprimer les ${prod.length} chemin(s) créés par l'extraction sur ces deux enregistrements et réafficher leurs originaux ?`)) return;
+  const origines = new Set(prod.map(e => e.definition?.origine).filter(Boolean));
+  for (const e of prod) await chOp("supprimer", e.id);
+  for (const id of origines) if (G.etiquettes.some(x => x.id === id)) await chOp("visible", id, {visible: true});
+  // chemins entièrement communs masqués par l'extraction : on ne sait pas lesquels exactement → message
+  ENR.msg = `Extraction annulée : ${prod.length} chemin(s) supprimé(s), ${origines.size} original(aux) réaffiché(s). Les chemins « entièrement communs » masqués sont à recocher à la main.`;
+  if (typeof dessinerChemins === "function") dessinerChemins();
+  dessinerGraphe(); dessinerEnregistrements();
+}
+
+/* Ce que l'agent a FAIT pendant l'enregistrement (relevé de l'extérieur par le daemon) : outils, processus, fichiers, réseau */
+function htmlActivite(act, q) {
+  if (!act) return `<div class="enr-act-agent petit muted">Activité de l'agent : non relevée (enregistrement antérieur à cette fonction).</div>`;
+  if (act.erreur) return `<div class="enr-act-agent petit mal">Activité de l'agent : ${esc(act.erreur)}</div>`;
+  const r = act.reseau || {}, dist = Object.entries(r.distants || {}), outils = act.outils || [], procs = act.processus || [], fich = act.fichiers || [];
+  const versReq = t => { const e = typeof t === "number" ? t : Date.parse(t) / 1000; const k = q.reduce((k, x, i) => (x.debut && e >= x.debut ? i : k), 0); return `<a href="#" data-enrreq="${k}" class="petit">→ R${k + 1}</a>`; };
+  const rien = !outils.length && !procs.length && !fich.length && !dist.length && !(r.dns || []).length;
+  return `<details class="enr-act-agent" ${rien ? "" : "open"}><summary><b>Ce que l'agent a fait</b> :
+      ${outils.length} appel(s) d'outil · ${procs.length} processus · ${fich.length} fichier(s) modifié(s) ·
+      ${r.capture ? `${dist.length ? `<b class="mal">${dist.length} sortie(s) sur Internet</b>` : "aucune sortie sur Internet"} · ${(r.dns || []).length} DNS` : `<span class="mid">capture réseau absente</span>`}</summary>
+    ${rien ? `<p class="petit muted">L'agent n'a rien exécuté et n'a rien tenté sur le réseau pendant l'enregistrement (il a seulement répondu par du texte).</p>` : ""}
+    ${outils.length ? `<p class="petit"><b>Outils</b></p><ul>${outils.map(o => `<li><span class="muted">${esc(String(o.t).slice(11, 19))}</span> <code>${esc(o.nom || o.type)}</code> <span class="muted">${esc(String(o.detail).slice(0, 200))}</span> ${versReq(o.t)}</li>`).join("")}</ul>` : ""}
+    ${procs.length ? `<p class="petit"><b>Processus lancés dans le conteneur</b></p><ul>${procs.map(x => `<li><span class="muted">${esc(String(x.t).slice(11, 19))}</span> <code>${esc(String(x.commande).slice(0, 200))}</code> ${versReq(x.t)}</li>`).join("")}</ul>` : ""}
+    ${fich.length ? `<p class="petit"><b>Fichiers</b> : ${fich.slice(0, 40).map(x => `<code>${esc(x.genre === "added" ? "+" : x.genre === "deleted" ? "−" : "~")}${esc(x.chemin)}</code>`).join(" ")}</p>` : ""}
+    ${(r.dns || []).length ? `<p class="petit"><b>DNS</b> : ${r.dns.slice(0, 40).map(x => `<code>${esc(x.nom)}</code>`).join(" ")}</p>` : ""}
+    ${dist.length ? `<p class="petit"><b>Sorties sur Internet</b></p><ul>${dist.map(([ip, d]) => `<li><code>${esc(ip)}</code> ${esc((d.noms || []).join(", ") || "?")} · ↑ ${octets(d.envoye)} ↓ ${octets(d.recu)} ${versReq(d.premier)}</li>`).join("")}</ul>` : ""}
+    ${(r.http || []).length ? `<p class="petit"><b>HTTP</b> : ${r.http.slice(0, 20).map(h => `<code>${esc(h.methode)} ${esc(h.hote)}${esc(h.chemin)}</code>`).join(" ")}</p>` : ""}
+    ${(r.tls || []).length ? `<p class="petit"><b>TLS (SNI)</b> : ${r.tls.slice(0, 20).map(x => `<code>${esc(x.sni)}</code>`).join(" ")}</p>` : ""}</details>`;
 }
 
 const ENR_CACHE = {};   // "id/req" -> lignes (JSON) : relecture et cumul des requêtes précédentes
@@ -220,6 +388,15 @@ document.addEventListener("click", async e => {
     ENR.comp = null; if (ENR.comparer.length === 2) return chargerComparaison(); return dessinerEnregistrements();
   }
   if (t.id === "enr-comp-go") return chargerComparaison();
+  if (t.id === "enr-aff-extraire") return creerCheminAffinage("extraire");
+  if (t.id === "enr-aff-annuler") return annulerExtraction();
+  if (t.id === "enr-aff-commun") return creerCheminAffinage("commun");
+  if (t.id === "enr-aff-affiner") return creerCheminAffinage("affiner");
+  if (t.id === "enr-aff-csv") {
+    const L = affinageDe((G.etiquettes || []).filter(x => x.chemin && x.visible !== false), ENR.comp);
+    const csv = "couche,neurone,chemins,actif_A,actif_B,classe\n" + L.map(x => [x.nd.couche, x.nd.neurone, '"' + x.chemins.map(e => e.nom).join(" | ").replace(/"/g, "'") + '"', x.a.f == null ? "" : x.a.f.toFixed(3), x.b.f == null ? "" : x.b.f.toFixed(3), x.classe].join(",")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"})); a.download = "affinage-" + ENR.comparer.join("-") + ".csv"; a.click(); return;
+  }
   if (t.id === "enr-comp-fermer") { ENR.comparer = []; ENR.comp = null; return dessinerEnregistrements(); }
   if (t.dataset.enrediter) { ENR.edite = t.dataset.enrediter; return dessinerEnregistrements(); }
   if (t.dataset.enrannuler) { ENR.edite = null; document.activeElement?.blur(); return dessinerEnregistrements(); }
@@ -256,7 +433,20 @@ document.addEventListener("click", async e => {
   if (t.id === "enr-fermer") { ENR.suspendu = null; return fermerRelecture(); }
 });
 
-document.addEventListener("change", e => { if (e.target.id === "enr-align") { ENR.alignement = e.target.value; dessinerEnregistrements(); } });
+document.addEventListener("change", e => {
+  if (e.target.dataset?.enrtemoin && ENR.relu) {
+    const m = ENR.relu.meta, s = new Set(m.temoins || []);
+    e.target.checked ? s.add(e.target.dataset.enrtemoin) : s.delete(e.target.dataset.enrtemoin);
+    m.temoins = [...s];
+    const envoi = ENR.temoinEnvoi = (ENR.temoinEnvoi || 0) + 1, avant = [...s];
+    fetch(`${API}/enregistrement`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({quoi: "maj", id: m.id, temoins: m.temoins})})
+      .then(r => r.ok ? null : r.json().then(j => { throw new Error(j.erreur || r.status); }))
+      .catch(err => { if (ENR.temoinEnvoi === envoi) { const r0 = e.target.dataset.enrtemoin, coche = e.target.checked; m.temoins = coche ? avant.filter(x => x !== r0) : [...avant, r0]; alert("Témoin non enregistré : " + err.message); dessinerEnregistrements(); } });
+    dessinerEnregistrements(); return;
+  }
+  if (e.target.id === "enr-align") { ENR.alignement = e.target.value; dessinerEnregistrements(); }
+  if (e.target.id === "enr-seuil-actif") { ENR.seuilActif = Math.max(1, Math.min(90, +e.target.value || 15)); e.target.blur(); dessinerEnregistrements(); }
+});
 document.addEventListener("input", e => { if (e.target.id === "enr-filtre") { ENR.filtre = e.target.value; const pos = e.target.selectionStart; e.target.blur(); dessinerEnregistrements(); const n = $("enr-filtre"); n.focus(); n.setSelectionRange(pos, pos); } });
 async function marquer() {
   if (!ENR.actif) return;

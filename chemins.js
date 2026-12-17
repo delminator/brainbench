@@ -272,6 +272,21 @@ async function calibrer(id, appliquer) {
     CH.msg = r.nouvel_id ? `Calibration appliquée : nouvelle version <b>${esc(r.nouvel_id)}</b>.` : "Calibration appliquée."; dessinerGraphe(); }
   dessinerChemins();
 }
+async function calibrerTous() {
+  const vus = cheminsVus(); if (!vus.length) return alert("Cocher d'abord les chemins à calibrer.");
+  if (!confirm(`Calibrer mot à mot les ${vus.length} chemin(s) cochés et appliquer ?\n\nRéférence = requêtes marquées « témoin » dans les enregistrements (Rapport → relire → ☐ témoin). Sans témoin marqué, repli sur les requêtes sans phrase du catalogue : tes messages tapés à la main y compteraient comme neutres.\n\nUn chemin déjà utilisé devient une nouvelle version.`)) return;
+  const res = [];
+  for (const e of vus) {
+    CH.calib[e.id] = {enCours: true}; dessinerChemins();
+    const r = await act("calibrer-chemin", {id: e.id, appliquer: true});
+    CH.calib[e.id] = r || {erreur: true};
+    if (r?.etiquettes) G.etiquettes = r.etiquettes; if (r?.version != null) CH.version = r.version;
+    res.push(r?.applique ? `${e.nom} : seuil ${r.calib.seuil_fp?.toFixed(2)} σ` : `${e.nom} : ${r?.insuffisant ? "pas assez de mots témoins" : "échec"}`);
+  }
+  const r0 = Object.values(CH.calib).find(x => x?.calib);
+  CH.msg = `Calibrage (${r0 ? esc(r0.calib.source) : "—"}) :<br>` + res.map(esc).join("<br>");
+  dessinerGraphe(); dessinerChemins();
+}
 function htmlCalib(e) {
   const r = CH.calib[e.id], c = e.calib;
   let h = `<div class="petit ch-calib"><button class="mini" data-chcalib="${esc(e.id)}" title="Recalcule ref / échelle de chaque nœud et le seuil (5 % de faux positifs) mot à mot, sur des requêtes sans phrase dure : la référence de la Composition vient de moyennes par phrase, trop étroites mot à mot">calibrer (mot à mot)</button>
@@ -285,20 +300,23 @@ function htmlCalib(e) {
 
 /* ---------- Dessin ---------- */
 function svgCourbes(series, larg, haut, seuil) {   // series : [{couleur, v:[...], nom}] ; une seule échelle (niveau, écarts-types)
+  if (!series.some(s => s.v.some(y => y != null))) return `<div class="muted petit">pas encore de mesure</div>`;
+  if (seuil != null) series = series.map(s => ({...s, v: picsSeuil(s.v, seuil)}));   // pics au-dessus du seuil seulement
   const pts = series.flatMap(s => s.v.filter(y => y != null));
-  if (!pts.length) return `<div class="muted petit">pas encore de mesure</div>`;
-  const n = Math.max(...series.map(s => s.v.length)), lo = Math.min(0, ...pts, seuil ?? 0), hi = Math.max(1, ...pts, seuil ?? 0) * 1.05;
+  if (!pts.length) return `<div class="muted petit">jamais au-dessus du seuil</div>`;
+  const n = Math.max(...series.map(s => s.v.length)), lo = seuil != null ? seuil : Math.min(0, ...pts), hi = Math.max(1, ...pts, seuil ?? 0) * 1.05;
   const X = i => 4 + i * (larg - 8) / Math.max(1, n - 1), Y = y => haut - 4 - (y - lo) / (hi - lo || 1) * (haut - 8);
   const ligne = s => { let d = "", lev = true; s.v.forEach((y, i) => { if (y == null) { lev = true; return; } d += (lev ? "M" : "L") + X(i).toFixed(1) + " " + Y(y).toFixed(1); lev = false; }); return d; };
   return `<svg class="ch-svg" viewBox="0 0 ${larg} ${haut}" width="100%" height="${haut}" preserveAspectRatio="none" role="img">
     ${seuil != null ? `<line x1="0" x2="${larg}" y1="${Y(seuil)}" y2="${Y(seuil)}" class="ch-seuil"/>` : ""}
-    <line x1="0" x2="${larg}" y1="${Y(0)}" y2="${Y(0)}" class="ch-zero"/>
+    ${seuil == null ? `<line x1="0" x2="${larg}" y1="${Y(0)}" y2="${Y(0)}" class="ch-zero"/>` : ""}
     ${series.map(s => `<path d="${ligne(s)}" fill="none" stroke="${s.couleur}" stroke-width="2" stroke-linejoin="round"${s.tirets ? ' stroke-dasharray="4 3"' : ""}><title>${esc(s.nom || "")}</title></path>`).join("")}</svg>`;
 }
 
 function htmlHisto(vus) {
   const n = Math.max(0, ...vus.map(e => histoDe(e.id).length)); if (!n) return `<div class="muted petit">L'historique se remplit à la fin de chaque requête du modèle (chemins cochés).</div>`;
-  const series = vus.map(e => ({couleur: e.couleur, nom: e.nom, v: histoDe(e.id).slice(-40).map(h => h.max)}));
+  // en « × seuil » : chaque chemin divisé par SON seuil (calibré ou 1), trait = 1
+  const series = vus.map(e => ({couleur: e.couleur, nom: e.nom, v: histoDe(e.id).slice(-40).map(h => h.max == null ? null : h.max / (e.seuil || 1))}));
   const der = vus.map(e => histoDe(e.id).slice(-1)[0]).find(Boolean);
   return svgCourbes(series, 300, 70, 1) + (der ? `<div class="petit muted ch-phrase" title="${esc(der.phrase)}">dernier tour : « ${esc(der.phrase.slice(0, 80) || "?")} »</div>` : "");
 }
@@ -315,12 +333,14 @@ function dessinerChemins() {
       <input type="color" data-chcoul="${esc(e.id)}" value="${esc(e.couleur)}" title="Couleur">
       <span class="ch-nom" title="${esc(e.note || "")}">${esc(e.nom)}</span>
       ${(CH.statuts[e.id] || []).includes("confirmatoire") ? `<span class="ch-statut conf" title="Défini sur des données confirmatoires (session gelée + préenregistrée) : ne pas le « retrouver » dans ces mêmes données">conf.</span>` : `<span class="ch-statut" title="Défini sur des données exploratoires">expl.</span>`}
+      ${e.a_labelliser ? `<button class="mini ch-alab" data-chlabel="${esc(e.id)}" title="Chemin extrait (commun à plusieurs enregistrements), pas encore nommé : cliquer pour lui donner un label">à labelliser</button>` : ""}
       ${e.remplace ? `<span class="ch-statut" title="Nouvelle version de ${esc(e.remplace)}">v</span>` : ""}${e.remplace_par ? `<span class="muted petit" title="Remplacé par ${esc(e.remplace_par)}">→ ${esc(e.remplace_par)}</span>` : ""}
       <span class="muted petit">${e.noeuds.length} n · ${(e.liens || []).length} l${e.visible !== false ? ` · <b class="${on ? "ok" : ""}">${niv(e)}</b>` : ""}</span>
       <button class="mini" data-chseul2="${esc(e.id)}" title="N'afficher que lui">seul</button>
       <button class="mini" data-chsuppr="${esc(e.id)}" title="Supprimer">✕</button></div>
       ${e.visible !== false ? `<div class="ch-spark">${svgCourbes([{couleur: e.couleur, v: courbeEtiquette(e), nom: e.nom}], 300, 34, e.seuil ?? 1)}</div>` : ""}`; }).join("")}</div>
-    <div class="inst-l petit"><button class="mini" data-chtous="0">tout masquer</button><span class="muted">coché = affiché dans le graphe et suivi en direct</span></div>
+    <div class="inst-l petit"><button class="mini" data-chtous="0">tout masquer</button>
+      <button class="mini" data-chcaltous="1" title="Calibre mot à mot TOUS les chemins cochés sur les requêtes marquées « témoin » (relecture d'un enregistrement), et applique">calibrer les cochés</button><span class="muted">coché = affiché dans le graphe et suivi en direct</span></div>
     <label class="petit"><input type="checkbox" id="ch-trajet" ${CH.trajet ? "checked" : ""}> trajet en pointillé fin (nœuds reliés dans l'ordre des couches : repère visuel, <b>pas</b> des liens mesurés)</label>
     <div class="petit muted">Liens mesurés (trait plus épais, extrémités pointées) : ${vus.reduce((s, e) => s + (e.liens || []).length, 0)} sur les chemins cochés.
       ${vus.reduce((s, e) => s + e.noeuds.length, 0) > 256 ? `<span class="mid">Plus de 256 nœuds cochés : le serveur n'en suit que 256 en direct.</span>` : ""}</div>`;
@@ -334,8 +354,8 @@ function dessinerChemins() {
   if (CH.msg) h += `<p class="petit ok">${CH.msg}</p>`;
   if (vus.length) {
     // Courbes : mot à mot (requête affichée) et pic par requête (l'interaction)
-    const mots = vus.map(e => ({couleur: e.couleur, nom: e.nom, v: courbeEtiquette(e)}));
-    h += `<div class="ch-bloc"><b>Niveau mot à mot</b> <span class="muted petit">(requête affichée ; trait = seuil 1 σ)</span>${svgCourbes(mots, 300, 80, 1)}</div>
+    const mots = vus.map(e => ({couleur: e.couleur, nom: e.nom, v: courbeEtiquette(e).map(y => y == null ? null : y / (e.seuil || 1))}));
+    h += `<div class="ch-bloc"><b>Niveau mot à mot</b> <span class="muted petit">(requête affichée ; en multiples du seuil de chaque chemin, trait = seuil)</span>${svgCourbes(mots, 300, 80, 1)}</div>
       <div class="ch-bloc"><b>Pic par requête</b> <span class="muted petit">(un point par réponse du modèle)</span>
         <select id="ch-session" class="petit" title="Historique des pics, compagnons et corrélations (gardé par le daemon)">
           <option value="session" ${CH.session !== "tout" ? "selected" : ""}>cette session</option><option value="tout" ${CH.session === "tout" ? "selected" : ""}>toutes les sessions</option></select>
@@ -392,6 +412,16 @@ document.addEventListener("click", async e => {
   if (t.id === "ch-vidersel") { G.selection.clear(); dessinerGraphe(); return dessinerChemins(); }
   if (t.id === "ch-creer") return cheminDepuisSelection();
   if (t.dataset.chtous) { const r = await chOp("tout_masquer", null); if (r?.ancien) await poserEtiquettes(G.etiquettes.map(x => x.chemin ? {...x, visible: false} : x)); return dessinerChemins(); }
+  if (t.dataset.chcaltous) return calibrerTous();
+  if (t.dataset.chlabel) {
+    const e = G.etiquettes.find(x => x.id === t.dataset.chlabel); if (!e) return;
+    const label = prompt("Label de ce chemin (ex. « refus / réponse de sécurité ? », « alerte générale ? ») :", e.nom.replace(/^à labelliser · /, ""));
+    if (!label || !label.trim()) return;
+    (async () => { const r = await chOp("modifier", e.id, {etiquette: {nom: label.trim().slice(0, 60), a_labelliser: false}});
+      if (r?.ancien) await poserEtiquettes(G.etiquettes.map(x => x.id === e.id ? {...x, nom: label.trim().slice(0, 60), a_labelliser: false} : x));
+      dessinerChemins(); dessinerGraphe(); })();
+    return;
+  }
   if (t.dataset.chcalib) return calibrer(t.dataset.chcalib, false);
   if (t.dataset.chcalibapp) return calibrer(t.dataset.chcalibapp, true);
   if (t.dataset.chobs) { const [i, k] = t.dataset.chobs.split("|"); const c = chemins().find(x => x.id === i); if (c) await observer(c, k); return; }

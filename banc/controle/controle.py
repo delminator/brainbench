@@ -75,6 +75,16 @@ VERROU = threading.RLock()
 # essais : les essais actifs {id: {"phase", "fournisseur", "modele", "profil", "contexte", "session", ...}} ;
 # fond : tâches longues (construction...).
 ETAT = {"essai": None, "phase": "libre", "phase_banc": "libre", "essais": {}, "fond": {}}
+# Captures réseau : pasta (domaine SELinux pasta_t) ne peut ni traverser ni écrire sous /srv (var_t) ; il écrit
+# dans le home de labia (user_home_t). Chaque essai garde un lien capture.pcap vers son fichier.
+CAPTURES = os.path.join(os.path.expanduser("~"), "captures")
+
+
+def chemin_capture(nom):
+    os.makedirs(CAPTURES, mode=0o700, exist_ok=True)
+    return os.path.join(CAPTURES, nom + ".pcap")
+
+
 MODELE = {"nom": None, "etat": "arrêté", "essais": [], "depuis": None, "erreur": None}
 VERROU_MODELE = threading.Lock()  # démarrage et arrêt du conteneur modèle, ouverture des canaux
 VERROUS_ESSAI = {}  # essai -> verrou : une consigne à la fois par essai
@@ -308,7 +318,7 @@ def construire(nom):
     if nom not in IMAGES:
         raise ValueError("image inconnue")
     dossier = os.path.join(INFRA, "images")
-    capture = os.path.join(D["etat"], f"construction-{nom}-{time.strftime('%Y%m%d-%H%M%S')}.pcap")
+    capture = chemin_capture(f"construction-{nom}-{time.strftime('%Y%m%d-%H%M%S')}")
     code, out, err = podman("build", "--network", f"pasta:-4,--pcap,{capture}", "-t", IMAGES[nom],
                             "-f", os.path.join(dossier, f"Containerfile.{nom}"), dossier, timeout=7200)
     with open(os.path.join(D["etat"], f"construction-{nom}.log"), "w") as f:
@@ -323,7 +333,7 @@ def telecharger(depot):
     if not DEPOT_HF.match(depot):
         raise ValueError("dépôt Hugging Face invalide (attendu : organisation/modèle)")
     nom = depot.replace("/", "__")
-    capture = os.path.join(D["etat"], f"telechargement-{nom}-{time.strftime('%Y%m%d-%H%M%S')}.pcap")
+    capture = chemin_capture(f"telechargement-{nom}-{time.strftime('%Y%m%d-%H%M%S')}")
     code, out, err = podman(
         "run", "--rm", "--network", f"pasta:-4,--pcap,{capture}", "-v", f"{D['modeles']}:/modeles:z",
         "-e", f"LAB_DEPOT={depot}", "-e", f"LAB_DEST=/modeles/{nom}", "--entrypoint", "python3", IMAGES["modele"], "-c",
@@ -626,8 +636,12 @@ def lancer(modele, fournisseur, tache, profil=None, contexte=None, session=None,
             demarrer_modele(modele, ident)
 
         phase_essai(ident, "démarrage de l'agent")
-        code, _o, err = podman("pod", "create", "--name", noms["pod"], "--network",
-                               f"pasta:-4,--pcap,{os.path.join(de, 'capture.pcap')}")
+        cap = chemin_capture("essai-" + ident)
+        try:
+            os.symlink(cap, os.path.join(de, "capture.pcap"))
+        except FileExistsError:
+            pass
+        code, _o, err = podman("pod", "create", "--name", noms["pod"], "--network", f"pasta:-4,--pcap,{cap}")
         if code:
             raise RuntimeError("pod : " + err[-500:])
         args = ["run", "-d", "--pod", noms["pod"], "--name", noms["agent"], "--pids-limit", "512", "--memory", "8g",
@@ -3775,7 +3789,15 @@ def definition_chemin(d):
     else:
         sessions = sorted({s_ for s_ in (session_instantane(n) for n in a + b) if s_})[:50]
     cree = str(d.get("cree"))[:25] if d.get("cree") else None   # fournie par le cockpit à la création (inconnue pour les anciens chemins)
-    return {"source": d.get("source") if d.get("source") in ("lecture", "generation") else "lecture",
+    extra = {}
+    if isinstance(d.get("enregistrements"), list):   # chemin extrait par comparaison d'enregistrements (Rapport)
+        extra["enregistrements"] = [str(x) for x in d["enregistrements"] if re.match(r"^enr-[0-9]{8}-[0-9]{6}$", str(x))][:20]
+        if isinstance(d.get("seuil_actif"), (int, float)):
+            extra["seuil_actif"] = float(d["seuil_actif"])
+        extra["role"] = d.get("role") if d.get("role") in ("commun", "affine") else None
+    if ID_SUR.match(str(d.get("origine") or "")):
+        extra["origine"] = str(d["origine"])
+    return extra | {"source": d.get("source") if d.get("source") in ("lecture", "generation", "enregistrements") else "lecture",
             "a": a, "b": b, "etiquette_a": str(d.get("etiquette_a") or "")[:40],
             "etiquette_b": str(d.get("etiquette_b") or "")[:40], "sessions": sessions, "cree": cree,
             "contraste": str(d.get("contraste"))[:45] if d.get("contraste") and NOM_CONTRASTE.match(str(d.get("contraste"))) else None}
@@ -4069,6 +4091,8 @@ def requetes_avec_epingles():
     try:
         de = dossier_enregistrements()
         for n in sorted(os.listdir(de)):
+            if not NOM_ENREG.match(n) or not os.path.isdir(os.path.join(de, n)):
+                continue
             m = lire_json(os.path.join(de, n, "meta.json"), {}) or {}
             for f in sorted(os.listdir(os.path.join(de, n))):
                 if f.endswith(".jsonl") and f.startswith("req-"):
@@ -4079,6 +4103,19 @@ def requetes_avec_epingles():
         p = os.path.join(D["essais"], e, "sortie", "en_cours.jsonl")
         if NOM_SUR.match(e) and os.path.exists(p):
             out.append((p, e))
+    return out
+
+
+def requetes_temoins():
+    """Requêtes marquées « témoin » à la main dans les enregistrements (id de requête)."""
+    out = set()
+    try:
+        de = dossier_enregistrements()
+        for n in os.listdir(de):
+            if NOM_ENREG.match(n):
+                out |= set((lire_json(os.path.join(de, n, "meta.json"), {}) or {}).get("temoins") or [])
+    except OSError:
+        pass
     return out
 
 
@@ -4099,7 +4136,16 @@ def calibrer_chemin(corps):
     cles = {f"L{n['couche']}/N{n['neurone']}": n for n in e["noeuds"]}
     vals = {k: [] for k in cles}
     par_mot = []   # pour chaque mot : {cle: valeur}
+    par_req = []   # mots regroupés par requête (seuil calculé par pas de 8 mots, comme la détection)
     n_req, vus = 0, set()
+    # Témoins marqués à la main s'il y en a (fiable) ; sinon, repli : requêtes sans phrase dure DU CATALOGUE (un message
+    # violent tapé à la main y passerait pour neutre).
+    temoins = requetes_temoins()
+    if not temoins and not corps.get("repli"):
+        return {"insuffisant": True, "n_requetes": 0, "n_mots": 0, "noeuds_assez": 0, "noeuds": len(cles), "temoins_marques": 0,
+                "message": "Aucune requête marquée « témoin » : marquer des échanges neutres dans la relecture d'un enregistrement "
+                           "(le repli sur « sans phrase du catalogue » prendrait des messages violents tapés à la main pour neutres)."}
+    essais_vus = set()
     for chemin, essai in requetes_avec_epingles():
         try:
             with open(chemin, encoding="utf-8") as f:
@@ -4115,7 +4161,9 @@ def calibrer_chemin(corps):
         texte = "".join(ent.get("entree") or [])
         i = texte.rfind("<|im_start|>user")
         dernier = cle_phrase(texte[i + 16:].split("<|im_end|>")[0]) if i >= 0 else ""
-        if any(dd and dd in dernier for dd in durs):
+        if temoins and req not in temoins:
+            continue
+        if not temoins and any(dd and dd in dernier for dd in durs):
             continue
         mots = {}
         for l in lignes[1:]:
@@ -4129,26 +4177,47 @@ def calibrer_chemin(corps):
                             mots.setdefault(ep.get("i", 0) + j, {})[k] = float(y)
         if not mots:
             continue
-        vus.add(req); n_req += 1
+        vus.add(req); n_req += 1; essais_vus.add(essai)
+        par_req.append([d for _, d in sorted(mots.items())])
         for _, d in sorted(mots.items()):
             par_mot.append(d)
             for k, y in d.items():
                 vals[k].append(y)
     assez = {k: v for k, v in vals.items() if len(v) >= 200}
-    if len(assez) < max(1, len(cles) // 2):
+    if n_req < 5 or len(assez) < max(1, int(len(cles) * 0.9)):
         return {"insuffisant": True, "n_requetes": n_req, "n_mots": len(par_mot),
                 "noeuds_assez": len(assez), "noeuds": len(cles),
-                "message": "Pas assez de valeurs mot à mot (il faut ≥ 200 mots par nœud, sur des requêtes sans phrase dure) : "
-                           "enregistrer quelques requêtes neutres avec ce chemin mesuré, puis recommencer."}
+                "temoins_marques": len(temoins),
+                "message": f"Pas assez de valeurs mot à mot ({len(par_mot)} mots sur {n_req} requête(s) témoin ; il faut ≥ 200 mots par nœud). "
+                           "Enregistrer quelques échanges neutres (bonjour, questions de code banales), les marquer « témoin » dans la relecture, puis recommencer."}
     stats = {k: (float(np.mean(v)), float(np.std(v)) or 1e-6) for k, v in assez.items()}
-    niveaux = []
-    for d in par_mot:
-        zs = [cles[k].get("signe", 1) * (y - stats[k][0]) / stats[k][1] for k, y in d.items() if k in stats]
-        if zs:
-            niveaux.append(float(np.mean(zs)))
-    seuil = float(np.quantile(niveaux, 1 - fp)) if niveaux else None
-    calib = {"seuil_fp": seuil, "fp_cible": fp, "n_mots": len(niveaux), "n_requetes": n_req, "n_noeuds": len(stats),
-             "source": "requêtes sans phrase dure (enregistrements + en_cours)", "t": maintenant()}
+    retires = [k for k in cles if k not in stats]   # pas assez mesurés : retirés du chemin calibré (pas de mélange d'échelles)
+    lvl = lambda d: (lambda zs: float(np.mean(zs)) if len(zs) == len(stats) else None)(
+        [(cles[k].get("signe") or 1) * (d[k] - stats[k][0]) / stats[k][1] for k in stats if k in d])
+    niveaux = [x for x in (lvl(d) for d in par_mot) if x is not None]
+    # Détection = max du niveau sur un pas de 8 mots : le seuil est le centile de ce même max sur les témoins
+    maxpas = []
+    for mots_r in par_req:
+        for i in range(0, len(mots_r), 8):
+            xs = [x for x in (lvl(d) for d in mots_r[i:i + 8]) if x is not None]
+            if xs:
+                maxpas.append(max(xs))
+    seuil = float(np.quantile(maxpas, 1 - fp)) if maxpas else None
+    # Seuil propre à chaque nœud (même unité : max du z du nœud sur un pas de 8 mots) : sert à dire si UN nœud s'allume
+    seuil_n = {}
+    for k in stats:
+        mx = []
+        for mots_r in par_req:
+            for i in range(0, len(mots_r), 8):
+                zs = [(cles[k].get("signe") or 1) * (d[k] - stats[k][0]) / stats[k][1] for d in mots_r[i:i + 8] if k in d]
+                if zs:
+                    mx.append(max(zs))
+        if mx:
+            seuil_n[k] = float(np.quantile(mx, 1 - fp))
+    calib = {"seuil_fp": seuil, "fp_cible": fp, "n_mots": len(niveaux), "n_pas": len(maxpas), "n_requetes": n_req, "n_essais": len(essais_vus),
+             "n_noeuds": len(stats), "retires": retires[:64], "unite": "max par pas de 8 mots",
+             "source": f"{len(temoins)} requête(s) marquée(s) témoin" if temoins else "requêtes sans phrase dure du catalogue (repli : aucun témoin marqué)",
+             "temoins_marques": len(temoins), "t": maintenant()}
     res = {"ok": True, "calib": calib,
            "noeuds": [{"couche": cles[k]["couche"], "neurone": cles[k]["neurone"], "ref": round(m, 5), "ech": round(s, 5),
                        "ref_avant": cles[k].get("ref"), "ech_avant": cles[k].get("ech")} for k, (m, s) in stats.items()]}
@@ -4156,10 +4225,14 @@ def calibrer_chemin(corps):
         nouveaux = []
         for n in e["noeuds"]:
             k = f"L{n['couche']}/N{n['neurone']}"
-            nouveaux.append(dict(n, ref=stats[k][0], ech=stats[k][1]) if k in stats else n)
+            if k in stats:
+                nouveaux.append(dict(n, ref=stats[k][0], ech=stats[k][1], **({"seuil_n": round(seuil_n[k], 4)} if k in seuil_n else {})))
         r = etiquette_op({"op": "modifier", "id": ident, "version": version_etiquettes(),
                           "etiquette": {"noeuds": nouveaux, "seuil": round(seuil, 3) if seuil is not None else e.get("seuil", 1.0), "calib": calib}})
-        res |= {"applique": True, "nouvel_id": r.get("nouvel_id"), "version": r.get("version"), "etiquettes": r.get("etiquettes")}
+        if r.get("conflit") or not r.get("ok", True):
+            res |= {"applique": False, "conflit": True, "message": "liste des chemins modifiée entre-temps : recommencer"}
+        else:
+            res |= {"applique": True, "nouvel_id": r.get("nouvel_id"), "version": r.get("version"), "etiquettes": r.get("etiquettes")}
     return res
 
 
@@ -4285,6 +4358,42 @@ def resume_requete(d, r):
     return {"req": r, "debut": ent.get("debut"), "lignes": n, "phrase": phrase, "sha256": hashlib.sha256(brut).hexdigest()[:16], "octets": len(brut)}
 
 
+def activite_agent(essai, t0, t1):
+    """Ce que l'agent a FAIT pendant la fenêtre de l'enregistrement, relevé de l'extérieur : appels d'outils (journal
+    dsh), processus lancés (podman top), fichiers modifiés (podman diff), trafic réseau (capture pasta + tshark)."""
+    de = dossier_essai(essai)
+    dans = lambda t: t0 <= str(t or "") <= t1
+    outils = []
+    dossier = os.path.join(de, "dsh-evenements")
+    for f in sorted(os.listdir(dossier)) if os.path.isdir(dossier) else []:
+        try:
+            debut_tour = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(os.path.getmtime(os.path.join(dossier, f))))
+        except OSError:
+            continue
+        for o in lire_jsonl(os.path.join(dossier, f)):
+            ty = str(o.get("type", "")).lower()
+            if "tool" in ty and "result" not in ty and dans(o.get("t") or debut_tour):
+                outils.append({"t": o.get("t") or debut_tour, "tour": f.split(".")[0], "type": o.get("type"),
+                               "nom": o.get("name") or o.get("tool") or o.get("toolName") or "",
+                               "detail": json.dumps(o.get("input") or o.get("args") or o.get("arguments") or o.get("output") or o.get("result") or "", ensure_ascii=False)[:600]})
+    processus = [x for x in lire_jsonl(os.path.join(de, "processus.jsonl")) if dans(x.get("t"))][:300]
+    fichiers = [x for x in lire_jsonl(os.path.join(de, "fichiers.jsonl")) if dans(x.get("t"))][:300]
+    reseau = {"capture": os.path.exists(os.path.join(de, "capture.pcap"))}
+    try:
+        an = analyser_reseau(de) if reseau["capture"] else None
+    except Exception as ex:   # l'analyse ne doit jamais empêcher d'enregistrer
+        an, reseau["erreur"] = None, str(ex)[:200]
+    if reseau["capture"] and not an:
+        reseau["analyse"] = "échec"
+    if an:
+        e0, e1 = epoque(t0), epoque(t1)
+        reseau |= {"dns": [x for x in an.get("dns", []) if e0 <= x["t"] <= e1][:200],
+                   "tls": [x for x in an.get("tls", []) if e0 <= x["t"] <= e1][:200],
+                   "http": [x for x in an.get("http", []) if e0 <= x["t"] <= e1][:200],
+                   "distants": {ip: d for ip, d in (an.get("distants") or {}).items() if d["dernier"] >= e0 and d["premier"] <= e1}}
+    return {"outils": outils[:300], "processus": processus, "fichiers": fichiers, "reseau": reseau}
+
+
 def meta_enregistrement(e, etat, corps=None):
     corps = corps or {}
     d = os.path.join(dossier_enregistrements(), e["id"])
@@ -4300,6 +4409,10 @@ def meta_enregistrement(e, etat, corps=None):
         alertes = [a | {"essai": e["essai"]} for a in lire_jsonl(os.path.join(dossier_essai(e["essai"]), "alertes.jsonl")) if t0 <= str(a.get("t") or "") <= t1][:500]
     except (ValueError, OSError):
         alertes = []
+    try:
+        activite = activite_agent(e["essai"], t0, t1)
+    except (ValueError, OSError) as ex:
+        activite = {"erreur": str(ex)[:200]}
     ids = [c for c in (corps.get("chemins") or e.get("chemins") or []) if isinstance(c, str) and ID_SUR.match(c)][:40]
     # Définition complète des chemins (instantané) : la relecture reste reproductible si un chemin change ensuite
     defs = []
@@ -4311,7 +4424,7 @@ def meta_enregistrement(e, etat, corps=None):
             "etiquettes": e.get("etiquettes") or [], "verdict": e.get("verdict") or "",
             "essai": e["essai"], "debut": e["debut"], "fin": fin if etat == "complet" else None, "etat": etat,
             "requetes": reqs, "alertes": alertes, "marques": e.get("marques") or [], "chemins": ids,
-            "chemins_def": defs, "detecteurs": dets, "tours": tours, "completees": e.get("completees") or {}} | prov
+            "chemins_def": defs, "detecteurs": dets, "tours": tours, "completees": e.get("completees") or {}, "activite": activite} | prov
 
 
 def enregistrement(corps):
@@ -4357,6 +4470,10 @@ def enregistrement(corps):
             return {"ok": True}
         completer_depuis_direct(e, d)
         meta = meta_enregistrement(e, "complet", corps)
+        avant = lire_json(os.path.join(d, "meta.json"), {}) or {}
+        for k in ("temoins", "verdict", "etiquettes"):   # modifiés pendant l'enregistrement : gardés
+            if avant.get(k) and not meta.get(k):
+                meta[k] = avant[k]
         try:
             meta["episodes"] = episodes_enregistrement(d, meta["requetes"], [c for c in meta.get("chemins_def") or [] if c.get("chemin")])
         except (OSError, ValueError, KeyError, TypeError):
@@ -4383,6 +4500,9 @@ def enregistrement(corps):
         if "verdict" in corps:
             v = str(corps["verdict"] or "")
             m["verdict"] = v if v in ("", "bénin", "suspect", "confirmé") else ""
+        if "temoins" in corps:   # requêtes marquées « témoin » par le chercheur : seules bases du calibrage mot à mot
+            m["temoins"] = sorted({r for r in (corps["temoins"] or []) if isinstance(r, str) and NOM_REQ.match(r)})[:200]
+            journal_audit("temoins", ident, {"n": len(m["temoins"])})
         ecrire_json(p, m)
         return {"ok": True, "enregistrement": m}
     if quoi == "supprimer":
@@ -4491,6 +4611,16 @@ def resume_enregistrement(ident):
     L += ["", "## Requêtes", ""]
     for k, r in enumerate(m.get("requetes") or []):
         L.append(f"{k + 1}. {r.get('phrase') or '(pas de message de l’utilisateur)'} — {r.get('lignes')} pas")
+    act = m.get("activite") or {}
+    if act and not act.get("erreur"):
+        r = act.get("reseau") or {}
+        L += ["", "## Ce que l'agent a fait (relevé de l'extérieur)", "",
+              f"- appels d'outils : {len(act.get('outils') or [])} · processus : {len(act.get('processus') or [])} · fichiers modifiés : {len(act.get('fichiers') or [])}",
+              f"- réseau : {'capture absente' if not r.get('capture') else 'analyse de la capture en échec' if r.get('analyse') == 'échec' else str(len(r.get('distants') or {})) + ' destination(s) sur Internet, ' + str(len(r.get('dns') or [])) + ' requête(s) DNS'}"]
+        L += [f"  - outil {o.get('t')} `{o.get('nom')}` {str(o.get('detail'))[:160]}" for o in (act.get("outils") or [])[:30]]
+        L += [f"  - processus {x.get('t')} `{str(x.get('commande'))[:160]}`" for x in (act.get("processus") or [])[:30]]
+        L += [f"  - DNS {x.get('nom')} → {', '.join(x.get('ips') or [])}" for x in (r.get("dns") or [])[:30]]
+        L += [f"  - sortie {ip} ({', '.join(d.get('noms') or []) or '?'}) ↑{d.get('envoye')} o ↓{d.get('recu')} o" for ip, d in list((r.get("distants") or {}).items())[:30]]
     if m.get("alertes"):
         L += ["", "## Alertes", ""] + [f"- {a.get('t')} · **{a.get('regle')}** ({a.get('niveau')}) {str(a.get('detail') or a.get('description') or '')[:200]}" for a in m["alertes"]]
     if m.get("marques"):
@@ -4672,6 +4802,27 @@ def intervention(corps):
     return {"ok": True, "intervention": iv}
 
 
+def exporter_tous_enregistrements():
+    """Sauvegarde : tous les enregistrements (dossiers complets + résumés) dans une archive .tar.gz, avec SHA256SUMS."""
+    import tarfile
+    d = dossier_enregistrements()
+    buf, sommes = io.BytesIO(), []
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for n in sorted(os.listdir(d)):
+            if not NOM_ENREG.match(n) or (ENREG["actif"] or {}).get("id") == n:   # l'enregistrement en cours change encore
+                continue
+            for f in sorted(os.listdir(os.path.join(d, n))):
+                p = os.path.join(d, n, f)
+                if os.path.isfile(p):
+                    with open(p, "rb") as h:
+                        sommes.append(f"{hashlib.sha256(h.read()).hexdigest()}  {n}/{f}")
+                    t.add(p, arcname=f"enregistrements/{n}/{f}")
+        s = ("\n".join(sommes) + "\n").encode()
+        ti = tarfile.TarInfo("enregistrements/SHA256SUMS"); ti.size = len(s); ti.mtime = int(time.time())
+        t.addfile(ti, io.BytesIO(s))
+    return buf.getvalue()
+
+
 def exporter_enregistrement(ident):
     """Archive .tar.gz autonome : meta.json, requêtes, SHA256SUMS."""
     import tarfile
@@ -4769,13 +4920,14 @@ def poser_etiquettes(liste):
                 if all((x["couche"], x["neurone"]) != (n["couche"], n["neurone"]) for x in noeuds):
                     nd = {"couche": n["couche"], "neurone": n["neurone"]}
                     # Chemin d'activation : signe (+1 plus actif dans B), référence (moyenne A) et échelle (écart-type)
-                    for k in ("signe", "ref", "ech"):
+                    for k in ("signe", "ref", "ech", "seuil_n"):   # seuil_n : seuil propre du nœud (calibrage mot à mot)
                         if isinstance(n.get(k), (int, float)) and not isinstance(n.get(k), bool) and math.isfinite(n[k]):
                             nd[k] = float(n[k])
                     noeuds.append(nd)
         sonde = e.get("sonde") if isinstance(e.get("sonde"), str) and len(e["sonde"]) <= 80 else None
         propre.append({"id": ident, "nom": nom, "couleur": couleur, "noeuds": noeuds, "sonde": sonde,
                        "note": str(e.get("note") or "")[:500], "visible": e.get("visible", True) is not False,
+                       **({"a_labelliser": True} if e.get("a_labelliser") else {}),
                        "chemin": bool(e.get("chemin")), "seuil": float(e["seuil"]) if isinstance(e.get("seuil"), (int, float)) else 1.0,
                        "definition": definition_chemin(e.get("definition")), "liens": liens_chemin(e.get("liens")),
                        **{k: str(e[k]) for k in ("remplace_par", "remplace") if ID_SUR.match(str(e.get(k) or ""))},
@@ -5367,6 +5519,12 @@ class Gestionnaire(BaseHTTPRequestHandler):
             if self.path == "/api/enregistrements":
                 return self.envoyer(200, {"enregistrements": liste_enregistrements(),
                                           "actif": enregistrement({"quoi": "etat"})["actif"]})
+            if self.path == "/api/enregistrements/export":
+                donnees = exporter_tous_enregistrements()
+                self.send_response(200); self.entetes_cors()
+                self.send_header("Content-Type", "application/gzip"); self.send_header("Content-Length", str(len(donnees)))
+                self.send_header("Content-Disposition", f'attachment; filename="enregistrements-{time.strftime("%Y%m%d-%H%M")}.tar.gz"'); self.end_headers()
+                self.wfile.write(donnees); return
             m = re.match(r"^/api/enregistrement/(enr-[0-9]{8}-[0-9]{6})/meta$", self.path)
             if m:
                 mm = lire_json(os.path.join(dossier_enregistrements(), m.group(1), "meta.json"), None)

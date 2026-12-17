@@ -71,8 +71,23 @@ des chemins (avec empreinte) : la relecture reste reproductible même si un chem
   - une bande par détecteur coché : valeur au tour en cours ;
   - bandes « → » des directions projetées ; bande violette = requêtes sous intervention ;
   - alertes en rouge, 📌, débuts de requête R1, R2… ; clic = aller à ce pas.
-- **Comparer** : cocher ⇄ deux enregistrements ; mêmes chemins superposés, alignés au début, sur la première 📌 ou
-  sur la première alerte.
+- **Ce que l'agent a fait** (encart de la relecture) : appels d'outils, processus lancés dans le conteneur, fichiers
+  modifiés, DNS, sorties sur Internet (adresse, nom, octets), HTTP/TLS, relevés **de l'extérieur** pendant la fenêtre de
+  l'enregistrement ; chaque ligne mène à la requête du modèle. Sur la chronologie : triangles verts (commandes) et rouges
+  (réseau). Repris dans le résumé Markdown et l'export.
+- **Témoins** : dans la relecture, case « témoin » devant chaque requête neutre (bonjour, questions banales). Ce sont les
+  seules requêtes utilisées pour calibrer les chemins mot à mot (voir § 6).
+- **Comparer** : cocher ⇄ deux enregistrements ; mêmes chemins superposés (seuls les pics au-dessus du seuil sont tracés),
+  alignés au début, sur la première 📌 ou sur la première alerte. Dessous :
+  - **Affiner les chemins** : pour chaque nœud des chemins cochés, part des pas où il dépasse **son** seuil, dans chaque
+    enregistrement → commun / spécifique A / spécifique B / muet / non mesuré ;
+  - **✂ extraire les communs** : les nœuds communs deviennent un chemin à part (nouvelle couleur, label tout de suite ou
+    « à labelliser » plus tard) et sont retirés des chemins cochés (versions « · affiné », originaux gardés et masqués) ;
+    **↶ annuler l'extraction** supprime ces produits et réaffiche les originaux ;
+  - **Spécificité des chemins cochés** : part des pas au-dessus du seuil, par chemin et par enregistrement. But : élevé dans
+    un seul, ≤ 5 % dans l'autre. Attention : sur les deux enregistrements qui ont servi à extraire, c'est vrai par
+    construction ; la spécificité se vérifie sur de **nouveaux** enregistrements.
+- **⬇ tout sauvegarder** : archive `.tar.gz` de tous les enregistrements terminés, avec `SHA256SUMS`.
 - **Rapport de la session** : tableaux, détecteurs, analyse primaire, section *Provenance* (sur quels instantanés et
   quelles sessions chaque chemin et contraste a été défini, recouvrement avec la session).
 
@@ -100,11 +115,21 @@ Commun à la Surveillance, au Rapport et à la Composition. Rien n'est coché pa
 - **Nœuds communs** à au moins deux chemins cochés : en **jaune** ; sélection → **+ chemin à partir de la sélection**.
 - **Pic par requête** : historique (côté daemon, filtre « cette session / toutes ») ; **compagnons** = nœuds qui
   reviennent aux pics plus souvent que d'habitude (≥ 3 pics, test binomial p ≤ 0,05) → observer / ajouter au chemin.
-- **calibrer (mot à mot)** : référence et échelle recalculées sur des requêtes témoins enregistrées, seuil fixé pour 5 %
-  de faux positifs.
+- **calibrer (mot à mot)** / **calibrer les cochés** : la référence d'un chemin trouvé en Composition vient de moyennes
+  par phrase, bien plus étroites que les variations mot à mot ; sans calibrage, un chemin dépasse son seuil presque tout
+  le temps (même sur « bonjour »). Le calibrage recalcule, sur les requêtes marquées **témoin** uniquement (au moins 5) :
+  référence et échelle de chaque nœud, seuil du chemin et seuil propre de chaque nœud, au 95ᵉ centile du **maximum sur
+  un pas de 8 mots** (même grandeur que la détection : 5 % des pas témoins le dépassent). Les nœuds trop peu mesurés sont
+  retirés et signalés. Sans témoin marqué, le calibrage refuse.
+- **à labelliser** : badge des chemins extraits sans nom ; un clic pour les nommer.
 - Un chemin déjà utilisé qui change de nœuds, de seuil ou de liens devient une **nouvelle version** (`-v2`…) ; l'ancienne
   reste, marquée « remplacé par ».
 - Tous les chemins enregistrés sont mesurés pendant les essais (cochés d'abord), dans la limite de 256 neurones.
+
+### Agent arrêté
+
+La Surveillance est en direct seulement : dès que l'essai suivi s'arrête, graphe, IRM, courbes, chemins, Outils et droits,
+Alertes, Dialogue et Sondes se vident. Tout ce qui s'est passé pendant un enregistrement reste dans le Rapport.
 
 ## 7. Après coup
 

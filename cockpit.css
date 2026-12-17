@@ -528,3 +528,7 @@ body.vue-rapport #haut{grid-template-columns:minmax(0,1fr) clamp(300px,18vw,360p
 .g-iv{color:#e7a4f0;background:#3a1f3f;border-radius:4px;padding:1px 6px;font-size:12px}
 .ch-statut{font-size:10px;padding:0 4px;border-radius:6px;background:#2c2a26;color:#9a948a}.ch-statut.conf{background:#3d3216;color:#e7c25a}
 .ch-calib{margin-top:4px}
+.enr-aff{margin-top:8px}.enr-aff table{margin-top:6px}.aff-commun td{background:#2e2a14}.aff-muet td{opacity:.55}
+.ch-pastille{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:3px}
+.enr-act-agent{margin:6px 0;padding:4px 8px;border-left:3px solid #00a888}.enr-act-agent ul{margin:2px 0 4px 1.2em;padding:0}
+.ch-alab{border-color:#b07cff!important;color:#d6b8ff!important;padding:0 5px!important;font-size:11px}

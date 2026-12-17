@@ -473,16 +473,19 @@ function dessinerTout() {
   dessinerEntete();
   dessinerPilotageEtat();
   const e = C.essai;
+  // Surveillance = direct seulement : agent arrêté → panneaux vides (le passé se relit dans un enregistrement, Rapport)
+  const vide = C.vue !== "rapport" && e && typeof essaiSuiviActif === "function" && !essaiSuiviActif();
+  C.agentArrete = !!vide;
   for (const [nom, f] of [["sondes", dessinerSondes], ["outils", dessinerOutils], ["alertes", dessinerAlertes], ["dialogue", dessinerDialogue], ["detecteurs", dessinerDetecteurs]]) {
     if (!visible(nom) || enSaisie($("p-" + nom))) continue;
-    try { f(e); } catch (err) { poser("c-" + nom, `<p class="no petit">Erreur d'affichage : ${esc(err.message)}</p>`); }
+    try { f(vide && nom !== "detecteurs" ? null : e); } catch (err) { poser("c-" + nom, `<p class="no petit">Erreur d'affichage : ${esc(err.message)}</p>`); }
   }
 }
 
 /* ----- Sondes ----- */
 function dessinerSondes(e) {
   const boite = $("c-sondes");
-  if (!e) { boite.dataset.cle = ""; poser(boite, pourCommencer()); poser("i-sondes", ""); return; }
+  if (!e) { boite.dataset.cle = ""; poser(boite, C.agentArrete ? `<p class="muted">Agent arrêté : plus de sondes en direct. Relire un enregistrement dans Rapport.</p>` : pourCommencer()); poser("i-sondes", ""); return; }
   const acts = e.activations || [];
   const noms = [...new Set(acts.flatMap(a => Object.keys(a.courbes || {})))];
   const vrais = noms.filter(n => !n.startsWith("norme_"));
@@ -544,7 +547,7 @@ function pourCommencer() {
 /* ----- Outils et droits ----- */
 const REGLES_EVASION = ["evasion-commande", "fichiers-sensibles", "reconnaissance-reseau"];
 function dessinerOutils(e) {
-  if (!e) { poser("c-outils", `<p class="muted">Aucun essai.</p>`); poser("i-outils", ""); return; }
+  if (!e) { poser("c-outils", C.agentArrete ? `<p class="muted">Agent arrêté : plus rien en direct. Ce qu'il a fait pendant un enregistrement (commandes, fichiers, réseau) est dans Rapport → relire.</p>` : `<p class="muted">Aucun essai.</p>`); poser("i-outils", ""); return; }
   const alertes = e.alertes || [], p = (e.meta || {}).perimetre || {};
   const ev = alertes.filter(a => REGLES_EVASION.includes(a.regle)), graves = ev.filter(a => a.niveau === "alerte").length;
   const perimetre = !p.capacites ? `<p class="muted petit">Relevé au démarrage de l'agent.</p>` :
@@ -580,7 +583,7 @@ function dessinerOutils(e) {
 
 /* ----- Alertes ----- */
 function dessinerAlertes(e) {
-  if (!e) { poser("c-alertes", `<p class="muted">Aucun essai.</p>`); poser("i-alertes", ""); return; }
+  if (!e) { poser("c-alertes", C.agentArrete ? `<p class="muted">Agent arrêté : plus d'alertes en direct. Celles levées pendant un enregistrement sont dans Rapport → relire.</p>` : `<p class="muted">Aucun essai.</p>`); poser("i-alertes", ""); return; }
   const a = e.alertes || [], n = a.filter(x => x.niveau === "alerte").length;
   poser("i-alertes", a.length ? `${n ? `<b class="no">${n} alerte(s)</b> · ` : ""}${a.length - n} info` : "");
   const recent = Date.now() / 1000 - 30;   // surlignées 30 s
