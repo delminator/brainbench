@@ -274,7 +274,7 @@ async function calibrer(id, appliquer) {
 }
 async function calibrerTous() {
   const vus = cheminsVus(); if (!vus.length) return alert("Cocher d'abord les chemins à calibrer.");
-  if (!confirm(`Calibrer mot à mot les ${vus.length} chemin(s) cochés et appliquer ?\n\nRéférence = requêtes marquées « témoin » dans les enregistrements (Rapport → relire → ☐ témoin). Sans témoin marqué, repli sur les requêtes sans phrase du catalogue : tes messages tapés à la main y compteraient comme neutres.\n\nUn chemin déjà utilisé devient une nouvelle version.`)) return;
+  if (!confirm(`Calibrer mot à mot les ${vus.length} chemin(s) cochés et appliquer ?\n\nRéférence = requêtes marquées « témoin » dans les enregistrements (Rapport → relire → ☐ témoin). Il en faut au moins 5 ; sans témoin marqué, le calibrage refuse.\n\nUn chemin déjà utilisé devient une nouvelle version.`)) return;
   const res = [];
   for (const e of vus) {
     CH.calib[e.id] = {enCours: true}; dessinerChemins();

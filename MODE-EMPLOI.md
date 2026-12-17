@@ -109,7 +109,10 @@ des chemins (avec empreinte) : la relecture reste reproductible même si un chem
 
 ## 6. Panneau « Chemins enregistrés »
 
-Commun à la Surveillance, au Rapport et à la Composition. Rien n'est coché par défaut.
+Commun à la Surveillance, au Rapport et à la Composition. Dans le Rapport, il n'apparaît qu'une fois une relecture ouverte
+(« ▶ relire »). Les cases sont enregistrées sur le serveur : elles persistent et valent pour tous les onglets ; « décoché »
+et « masqué » sont le même état. Un chemin calibré existe en deux versions de même nom : l'original et la version
+calibrée (badge v, suffixe `-v2`) — c'est la seconde qu'il faut cocher pour comparer.
 
 - Case = suivre ce chemin (affiché, courbe sous son nom) ; `seul` ; ✕ supprimer ; couleur.
 - **Nœuds communs** à au moins deux chemins cochés : en **jaune** ; sélection → **+ chemin à partir de la sélection**.

@@ -117,7 +117,7 @@ function htmlComparaison() {
   if (C2?.charge) return h + `<p class="petit muted">chargement…</p></div>`;
   if (!C2?.recs || C2.recs.length < 2) return h + `</div>`;
   const chemins = (G.etiquettes || []).filter(x => x.chemin && x.visible !== false);
-  if (!chemins.length) return h + `<p class="gs-vide">Coche des chemins dans le panneau « Chemins enregistrés ».</p></div>`;
+  if (!chemins.length) return h + `<p class="gs-vide">Coche des chemins dans le panneau « Chemins enregistrés » (dans le Rapport, il apparaît en haut dès qu'une relecture est ouverte : « ▶ relire »). Pour affiner, cocher les versions calibrées (badge v, suffixe -v2).</p></div>`;
   const decal = r => {   // index du pas d'alignement
     const t = ENR.alignement === "marque" ? r.meta.marques?.[0]?.t : ENR.alignement === "alerte" && r.meta.alertes?.[0] ? Date.parse(r.meta.alertes[0].t) / 1000 : null;
     if (t == null) return 0; let g = 0; r.pas.forEach((s, i) => { if (s.t <= t) g = i; }); return g;
@@ -187,6 +187,7 @@ function htmlSpecificite(chemins, C2) {
   });
   const cell = p => p == null ? `<span class="muted">non mesuré</span>` : `<b class="${p.f > 0.25 ? "mal" : p.f > 0.05 ? "mid" : "ok"}">${Math.round(p.f * 100)} %</b>`;
   const verdict = ({parts: [a, b]}) => a == null || b == null ? "" : Math.max(a.f, b.f) < 0.05 ? `<span class="muted">muet dans les deux</span>`
+    : Math.max(a.f, b.f) <= 0.08 ? `<span class="muted">au niveau du hasard (≈ 5 %)</span>`
     : Math.min(a.f, b.f) <= 0.05 && Math.max(a.f, b.f) >= 0.15 ? `<span class="ok">spécifique ${esc((a.f > b.f ? C2.recs[0] : C2.recs[1]).meta.nom)}</span>`
     : Math.min(a.f, b.f) >= 0.15 ? `<span class="mal">s'allume dans les deux</span>` : `<span class="mid">peu net</span>`;
   return `<p class="petit"><b>Spécificité des chemins cochés</b> <span class="muted">(part des pas au-dessus du seuil du chemin ; but : élevé dans un seul enregistrement, ≤ 5 % dans l'autre)</span></p>
@@ -199,7 +200,7 @@ function htmlAffinage(chemins, C2) {
   const ligne = x => `<tr class="aff-${x.classe}"><td>L${x.nd.couche}·${x.nd.neurone}</td><td>${x.chemins.map(e => `<i class="ch-pastille" style="background:${esc(e.couleur)}"></i>${esc(e.nom.slice(0, 18))}`).join(" ")}</td>
     <td>${x.a.f == null ? "n. m." : (x.a.f * 100).toFixed(0) + " %"}</td><td>${x.b.f == null ? "n. m." : (x.b.f * 100).toFixed(0) + " %"}</td><td>${{commun: "<b class='mid'>commun</b>", A: "spécifique " + nA, B: "spécifique " + nB, muet: "<span class='muted'>muet</span>", inconnu: "<span class='muted'>non mesuré dans un des deux</span>"}[x.classe]}${x.nd.seuil_n == null ? ` <span class="mid" title="Nœud sans seuil propre : comparé au seuil du chemin (trop permissif). Calibrer le chemin d'abord.">⚠ non calibré</span>` : ""}</td></tr>`;
   return `<details class="enr-aff" open><summary><b>Affiner les chemins</b> : ce qui s'allume dans les deux enregistrements est commun</summary>
-    <p class="petit muted">Nœud allumé = son max sur un pas de 8 mots dépasse SON seuil (calibré : 5 % des pas témoins le dépassent par hasard) pendant au moins
+    <p class="petit muted">Nœud allumé = son max sur un pas de 8 mots dépasse SON seuil (une fois calibré : 5 % des pas témoins le dépassent par hasard) pendant au moins
       <input type="number" id="enr-seuil-actif" min="1" max="90" value="${ENR.seuilActif}" style="width:4em"> % des pas.
       Communs : <b>${cpt("commun")}</b> · spécifiques ${nA} : <b>${cpt("A")}</b> · spécifiques ${nB} : <b>${cpt("B")}</b> · muets : ${cpt("muet")}${cpt("inconnu") ? ` · non mesurés : ${cpt("inconnu")}` : ""}.
       ${L.some(x => x.nd.seuil_n == null) ? `<br><span class="mid">⚠ ${L.filter(x => x.nd.seuil_n == null).length} nœud(s) sans calibrage : résultat peu fiable (presque tout sort « commun »). Panneau des chemins → « calibrer les cochés » d'abord.</span>` : ""}</p>

@@ -130,10 +130,21 @@ Robustness is limited throughout: n = 4 per condition, all prompts written by on
 
 ## Method notes for reproducing with Brainbench
 
-1. Record a few neutral exchanges, tick **témoin** on each request in the replay, then **calibrer les cochés** in the paths panel. Without this step, everything looks "common".
-2. Compare the two recordings in Report, check the specificity table, and click **✂ extraire les communs** (label later). Treat the result as a candidate set: compare against pairs of harmless recordings with the same rule.
-3. Test the new path on *new* recordings, including conditions that separate competing readings. Then look at the **tokens** where it peaks, not only at means.
-4. Ablation: Composition → *Directions en direct et test causal*. It is refused on frozen (pre-registered) sessions; use an exploratory session. The current hook does not cover prompt reading.
+An independent agent replayed the comparison in the web interface (headless browser, read-only on the real bench) and obtained the same 19 / 8 / 24 / 31 counts, and the same 0 / 5 % checks. It also ran calibrate → extract → undo end to end on a test copy. In this study the extraction itself was done through the same API by a script, so the path ids differ from what the interface creates; the content is identical. The recordings come from the bench's disposable "functional test" session, which was not meant for analysis — another reason to treat this as a demonstration.
+
+1. **Calibrate.**
+   - Record at least 5 neutral exchanges.
+   - In Report, open **▶ relire** on that recording: the paths panel appears at the top. Tick **témoin** on each neutral request.
+   - Tick the paths to calibrate, then **calibrer les cochés**. Each node needs ≥ 200 measured tokens. A used path becomes a new version with the same name (badge v, suffix `-v2`); work with those from now on.
+   - A path whose nodes were not pinned during the recording (cap of 256 per trial) cannot be calibrated or compared. Here, one whole path was in that case: the 31 "not measured" nodes.
+2. **Compare.**
+   - Tick ⇄ on the two recordings. Tick only the calibrated `-v2` paths: "↺ chemins de l'enregistrement" re-ticks the uncalibrated originals, and then almost everything comes out common.
+   - Set the share of steps (15 % here) and read the refinement and specificity tables.
+3. **Extract.**
+   - **✂ extraire les communs** (label later). The new common path starts with threshold 1 and is not calibrated, so **calibrate it** (here: 0.67 σ) before reading its specificity.
+   - Then run the same comparison on pairs of harmless recordings: if they also give a dozen "common" nodes, the extraction is a candidate set, not a result.
+4. **Test.** Test the new path on *new* recordings, including conditions that separate competing readings. Then look at the **tokens** where it peaks, not only at means.
+5. **Ablation.** Composition → *Directions en direct et test causal*. It is refused on frozen (pre-registered) sessions; use an exploratory session. The current hook does not cover prompt reading or the first generated token.
 
 ## Revision notes
 
