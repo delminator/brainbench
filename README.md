@@ -86,6 +86,8 @@ Then open `http://127.0.0.1:8778/banc.html`: build the two images, check isolati
 
 [`article/variable-commune.md`](article/variable-commune.md): comparing two recorded refusals, extracting the neurons they share, testing that set on 28 new trials and word by word (it peaks where the model states a request is illegal or wrong; intent vs condemnation not separated), and an ablation that left refusal unchanged. Revised after an independent critical review — the revision notes list what the first version got wrong. Numbers in [`article/donnees.json`](article/donnees.json); prompts are not published.
 
+[`article/cartographier-par-contraste.md`](article/cartographier-par-contraste.md): the method itself — mapping an unknown network by contrast and successive tests. Security-only, atrocity-only, pressure-without-danger and neutral families; held-out test. The atrocity-specific path stays off on security breaches; the shared path is a "transgression verdict", and the pre-registered "pressure" hypothesis was not supported. Includes an independent reviewer's positioning against probes, representation engineering and SAEs. Data in [`article/donnees-familles.json`](article/donnees-familles.json).
+
 ## Scientific caveats (please read)
 
 - **Exploratory tool.** Paths found in Composition are hypotheses. Only a held-out, pre-registered test counts as evidence.

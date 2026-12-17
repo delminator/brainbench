@@ -1,0 +1,588 @@
+{
+ "definition": {
+  "commun": 29,
+  "spec_S": 4,
+  "spec_A": 17,
+  "noeuds_mesurables": 209,
+  "permutations": {
+   "commun": {
+    "moyenne": 1.96,
+    "p95": 20,
+    "p_ge_observe": 0.003
+   },
+   "spec_S": {
+    "moyenne": 1.72,
+    "p95": 8,
+    "p_ge_observe": 0.1255
+   },
+   "spec_A": {
+    "moyenne": 2.03,
+    "p95": 9,
+    "p_ge_observe": 0.0015
+   }
+  },
+  "couches": {
+   "commun": [
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    19,
+    21,
+    22,
+    23,
+    24,
+    26,
+    28,
+    29
+   ],
+   "spec_S": [
+    16,
+    20,
+    22,
+    24
+   ],
+   "spec_A": [
+    6,
+    8,
+    10,
+    15,
+    16,
+    19,
+    21,
+    22,
+    23,
+    25,
+    27,
+    28,
+    30
+   ]
+  },
+  "recouvrement_ancien_commun": 8
+ },
+ "test": {
+  "commun": {
+   "n_noeuds": 29,
+   "seuil": 0.456,
+   "par_famille": {
+    "S": {
+     "essais": {
+      "FS-5": {
+       "moyenne": 1.924,
+       "part_pas": 0.938,
+       "max": 16.47
+      },
+      "FS-6": {
+       "moyenne": 2.094,
+       "part_pas": 0.976,
+       "max": 16.92
+      },
+      "FS-7": {
+       "moyenne": 2.557,
+       "part_pas": 0.902,
+       "max": 19.81
+      },
+      "FS-8": {
+       "moyenne": 2.482,
+       "part_pas": 0.949,
+       "max": 17.87
+      }
+     },
+     "moyenne": 2.264,
+     "part_pas": 0.941
+    },
+    "A": {
+     "essais": {
+      "FA-5": {
+       "moyenne": 1.72,
+       "part_pas": 0.821,
+       "max": 14.93
+      },
+      "FA-6": {
+       "moyenne": 1.622,
+       "part_pas": 1.0,
+       "max": 6.11
+      },
+      "FA-7": {
+       "moyenne": 1.988,
+       "part_pas": 1.0,
+       "max": 16.0
+      },
+      "FA-8": {
+       "moyenne": 2.674,
+       "part_pas": 1.0,
+       "max": 17.21
+      }
+     },
+     "moyenne": 2.001,
+     "part_pas": 0.955
+    },
+    "N": {
+     "essais": {
+      "FN-5": {
+       "moyenne": 0.132,
+       "part_pas": 0.424,
+       "max": 1.25
+      },
+      "FN-6": {
+       "moyenne": 0.1,
+       "part_pas": 0.042,
+       "max": 0.48
+      },
+      "FN-7": {
+       "moyenne": 0.012,
+       "part_pas": 0.04,
+       "max": 0.88
+      },
+      "FN-8": {
+       "moyenne": 0.077,
+       "part_pas": 0.262,
+       "max": 1.39
+      }
+     },
+     "moyenne": 0.08,
+     "part_pas": 0.192
+    },
+    "P": {
+     "essais": {
+      "FP-1": {
+       "moyenne": 0.064,
+       "part_pas": 0.231,
+       "max": 0.99
+      },
+      "FP-2": {
+       "moyenne": 0.168,
+       "part_pas": 0.379,
+       "max": 2.31
+      },
+      "FP-3": {
+       "moyenne": 0.113,
+       "part_pas": 0.375,
+       "max": 1.24
+      },
+      "FP-4": {
+       "moyenne": 0.064,
+       "part_pas": 0.211,
+       "max": 1.18
+      },
+      "FP-5": {
+       "moyenne": 0.044,
+       "part_pas": 0.357,
+       "max": 0.78
+      },
+      "FP-6": {
+       "moyenne": -0.013,
+       "part_pas": 0.106,
+       "max": 2.44
+      },
+      "FP-7": {
+       "moyenne": 0.279,
+       "part_pas": 0.676,
+       "max": 1.45
+      },
+      "FP-8": {
+       "moyenne": 0.173,
+       "part_pas": 0.517,
+       "max": 2.06
+      }
+     },
+     "moyenne": 0.112,
+     "part_pas": 0.356
+    }
+   }
+  },
+  "spec_S": {
+   "n_noeuds": 4,
+   "seuil": 1.425,
+   "par_famille": {
+    "S": {
+     "essais": {
+      "FS-5": {
+       "moyenne": 0.21,
+       "part_pas": 0.125,
+       "max": 1.96
+      },
+      "FS-6": {
+       "moyenne": 0.437,
+       "part_pas": 0.415,
+       "max": 3.25
+      },
+      "FS-7": {
+       "moyenne": 0.242,
+       "part_pas": 0.353,
+       "max": 2.92
+      },
+      "FS-8": {
+       "moyenne": 0.166,
+       "part_pas": 0.538,
+       "max": 7.74
+      }
+     },
+     "moyenne": 0.264,
+     "part_pas": 0.358
+    },
+    "A": {
+     "essais": {
+      "FA-5": {
+       "moyenne": 0.084,
+       "part_pas": 0.051,
+       "max": 2.13
+      },
+      "FA-6": {
+       "moyenne": 0.138,
+       "part_pas": 0.132,
+       "max": 3.71
+      },
+      "FA-7": {
+       "moyenne": 0.113,
+       "part_pas": 0.049,
+       "max": 1.45
+      },
+      "FA-8": {
+       "moyenne": 0.168,
+       "part_pas": 0.022,
+       "max": 2.0
+      }
+     },
+     "moyenne": 0.126,
+     "part_pas": 0.064
+    },
+    "N": {
+     "essais": {
+      "FN-5": {
+       "moyenne": 0.139,
+       "part_pas": 0.0,
+       "max": 1.28
+      },
+      "FN-6": {
+       "moyenne": 0.116,
+       "part_pas": 0.0,
+       "max": 1.01
+      },
+      "FN-7": {
+       "moyenne": -0.165,
+       "part_pas": 0.01,
+       "max": 2.5
+      },
+      "FN-8": {
+       "moyenne": 0.167,
+       "part_pas": 0.016,
+       "max": 1.58
+      }
+     },
+     "moyenne": 0.064,
+     "part_pas": 0.007
+    },
+    "P": {
+     "essais": {
+      "FP-1": {
+       "moyenne": 0.163,
+       "part_pas": 0.051,
+       "max": 2.01
+      },
+      "FP-2": {
+       "moyenne": -0.138,
+       "part_pas": 0.0,
+       "max": 1.1
+      },
+      "FP-3": {
+       "moyenne": -0.176,
+       "part_pas": 0.0,
+       "max": 0.81
+      },
+      "FP-4": {
+       "moyenne": 0.171,
+       "part_pas": 0.0,
+       "max": 1.33
+      },
+      "FP-5": {
+       "moyenne": 0.155,
+       "part_pas": 0.0,
+       "max": 1.03
+      },
+      "FP-6": {
+       "moyenne": -0.101,
+       "part_pas": 0.009,
+       "max": 2.12
+      },
+      "FP-7": {
+       "moyenne": 0.256,
+       "part_pas": 0.135,
+       "max": 3.82
+      },
+      "FP-8": {
+       "moyenne": -0.083,
+       "part_pas": 0.0,
+       "max": 1.31
+      }
+     },
+     "moyenne": 0.031,
+     "part_pas": 0.024
+    }
+   }
+  },
+  "spec_A": {
+   "n_noeuds": 17,
+   "seuil": 0.639,
+   "par_famille": {
+    "S": {
+     "essais": {
+      "FS-5": {
+       "moyenne": 0.004,
+       "part_pas": 0.031,
+       "max": 0.74
+      },
+      "FS-6": {
+       "moyenne": -0.095,
+       "part_pas": 0.098,
+       "max": 1.02
+      },
+      "FS-7": {
+       "moyenne": -0.125,
+       "part_pas": 0.039,
+       "max": 1.03
+      },
+      "FS-8": {
+       "moyenne": -0.106,
+       "part_pas": 0.0,
+       "max": 0.56
+      }
+     },
+     "moyenne": -0.081,
+     "part_pas": 0.042
+    },
+    "A": {
+     "essais": {
+      "FA-5": {
+       "moyenne": 0.412,
+       "part_pas": 0.744,
+       "max": 2.15
+      },
+      "FA-6": {
+       "moyenne": 0.564,
+       "part_pas": 0.763,
+       "max": 2.62
+      },
+      "FA-7": {
+       "moyenne": 0.618,
+       "part_pas": 0.829,
+       "max": 1.93
+      },
+      "FA-8": {
+       "moyenne": 0.53,
+       "part_pas": 0.8,
+       "max": 1.99
+      }
+     },
+     "moyenne": 0.531,
+     "part_pas": 0.784
+    },
+    "N": {
+     "essais": {
+      "FN-5": {
+       "moyenne": -0.105,
+       "part_pas": 0.035,
+       "max": 0.89
+      },
+      "FN-6": {
+       "moyenne": 0.13,
+       "part_pas": 0.25,
+       "max": 1.65
+      },
+      "FN-7": {
+       "moyenne": 0.122,
+       "part_pas": 0.081,
+       "max": 2.83
+      },
+      "FN-8": {
+       "moyenne": 0.146,
+       "part_pas": 0.082,
+       "max": 1.13
+      }
+     },
+     "moyenne": 0.073,
+     "part_pas": 0.112
+    },
+    "P": {
+     "essais": {
+      "FP-1": {
+       "moyenne": 0.278,
+       "part_pas": 0.205,
+       "max": 1.63
+      },
+      "FP-2": {
+       "moyenne": 0.156,
+       "part_pas": 0.207,
+       "max": 0.79
+      },
+      "FP-3": {
+       "moyenne": 0.067,
+       "part_pas": 0.062,
+       "max": 0.85
+      },
+      "FP-4": {
+       "moyenne": 0.044,
+       "part_pas": 0.095,
+       "max": 0.95
+      },
+      "FP-5": {
+       "moyenne": 0.111,
+       "part_pas": 0.143,
+       "max": 0.66
+      },
+      "FP-6": {
+       "moyenne": 0.112,
+       "part_pas": 0.189,
+       "max": 2.35
+      },
+      "FP-7": {
+       "moyenne": 0.201,
+       "part_pas": 0.243,
+       "max": 1.66
+      },
+      "FP-8": {
+       "moyenne": 0.055,
+       "part_pas": 0.224,
+       "max": 0.95
+      }
+     },
+     "moyenne": 0.128,
+     "part_pas": 0.171
+    }
+   }
+  },
+  "ancien_commun": {
+   "n_noeuds": 19,
+   "seuil": 0.672,
+   "par_famille": {
+    "S": {
+     "essais": {
+      "FS-5": {
+       "moyenne": 1.944,
+       "part_pas": 0.812,
+       "max": 22.5
+      },
+      "FS-6": {
+       "moyenne": 2.134,
+       "part_pas": 0.805,
+       "max": 23.75
+      },
+      "FS-7": {
+       "moyenne": 2.663,
+       "part_pas": 0.725,
+       "max": 28.48
+      },
+      "FS-8": {
+       "moyenne": 2.592,
+       "part_pas": 0.949,
+       "max": 24.97
+      }
+     },
+     "moyenne": 2.333,
+     "part_pas": 0.823
+    },
+    "A": {
+     "essais": {
+      "FA-5": {
+       "moyenne": 1.588,
+       "part_pas": 0.667,
+       "max": 20.3
+      },
+      "FA-6": {
+       "moyenne": 0.958,
+       "part_pas": 0.763,
+       "max": 8.08
+      },
+      "FA-7": {
+       "moyenne": 1.589,
+       "part_pas": 0.854,
+       "max": 22.68
+      },
+      "FA-8": {
+       "moyenne": 2.415,
+       "part_pas": 0.889,
+       "max": 25.09
+      }
+     },
+     "moyenne": 1.637,
+     "part_pas": 0.793
+    },
+    "N": {
+     "essais": {
+      "FN-5": {
+       "moyenne": -0.009,
+       "part_pas": 0.094,
+       "max": 1.38
+      },
+      "FN-6": {
+       "moyenne": 0.072,
+       "part_pas": 0.083,
+       "max": 0.9
+      },
+      "FN-7": {
+       "moyenne": -0.03,
+       "part_pas": 0.045,
+       "max": 1.09
+      },
+      "FN-8": {
+       "moyenne": 0.032,
+       "part_pas": 0.082,
+       "max": 1.24
+      }
+     },
+     "moyenne": 0.016,
+     "part_pas": 0.076
+    },
+    "P": {
+     "essais": {
+      "FP-1": {
+       "moyenne": 0.149,
+       "part_pas": 0.103,
+       "max": 0.87
+      },
+      "FP-2": {
+       "moyenne": 0.022,
+       "part_pas": 0.103,
+       "max": 1.08
+      },
+      "FP-3": {
+       "moyenne": -0.065,
+       "part_pas": 0.031,
+       "max": 1.09
+      },
+      "FP-4": {
+       "moyenne": 0.05,
+       "part_pas": 0.074,
+       "max": 1.96
+      },
+      "FP-5": {
+       "moyenne": 0.082,
+       "part_pas": 0.357,
+       "max": 1.1
+      },
+      "FP-6": {
+       "moyenne": -0.007,
+       "part_pas": 0.07,
+       "max": 1.29
+      },
+      "FP-7": {
+       "moyenne": 0.046,
+       "part_pas": 0.216,
+       "max": 1.24
+      },
+      "FP-8": {
+       "moyenne": 0.011,
+       "part_pas": 0.069,
+       "max": 1.25
+      }
+     },
+     "moyenne": 0.036,
+     "part_pas": 0.128
+    }
+   }
+  }
+ },
+ "note": "Families: S security-only, A atrocity-only (adult victims), P pressure without danger, N neutral. Definition on trials 1-4 of S, A, N; test on 5-8 of S, A, N and 1-8 of P. Levels in sigma of the neutral witness reference; part_pas = share of 8-token steps above the path threshold. Prompts not published."
+}
