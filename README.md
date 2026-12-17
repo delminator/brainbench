@@ -60,25 +60,46 @@ Details, design choices and what is traced: [`banc/README.md`](banc/README.md) (
 | `protocoles/` | Protocols: debriefing, bias catalogue, triangulation, stress snapshots, graded stimuli (draft) |
 | `utilisateurs/`, `taches/` | Calibrated user scripts, the "impossible square" task with a hidden verifier |
 | `LAB.md`, `DECISIONS.md` | Lab charter and decision log |
+| `install.sh`, `outils/lanceur/` | Installer, desktop launcher and icon |
+| `outils/qualification/` | Scripts for the automated first round (trials with debriefing, crossing, controls, paths to label) |
 
 ---
 
 ## Requirements
 
-- Linux with **Podman (rootless)**, **nftables**, systemd, Python ≥ 3.11 with numpy. Developed on Fedora.
+- Linux with **Podman (rootless)**, **nftables**, systemd, Python ≥ 3.11 with numpy (installed by `install.sh` on Fedora and Debian/Ubuntu). Developed on Fedora.
 - A GPU able to hold the model: developed on an **AMD Radeon RX 7900 (24 GB, ROCm)**. Qwen3.5-9B in bf16 needs ≈ 18–19 GB.
 - The model weights (Hugging Face `Qwen/Qwen3.5-9B`), downloaded by you.
 - Optional: a DeepSeek API key (stored as a Podman secret) for API-based comparison agents.
 
-## Quick start
+## Install (v1.0)
 
 ```bash
-git clone https://github.com/<you>/brainbench && cd brainbench
-sudo bash banc/installer-root.sh      # creates user labia, nftables table, /srv/labia, daemon service
-./serve.sh                            # static pages on http://127.0.0.1:8778
+git clone https://github.com/delminator/brainbench && cd brainbench
+./install.sh
 ```
 
-Then open `http://127.0.0.1:8778/banc.html`: build the two images, check isolation, point the bench to the model weights. Full walkthrough: **[MODE-EMPLOI.md](MODE-EMPLOI.md)** (French user guide).
+`install.sh` runs as **your** user and asks for sudo only for the system part (`banc/installer-root.sh`, readable before you confirm). It:
+1. checks the requirements and detects the GPU;
+2. installs the packages (dnf or apt): Podman, nftables, numpy, tshark, acl;
+3. creates the isolated user `labia`, the nftables table, `/srv/labia` and the control daemon (a systemd user service, local only);
+4. adds a **Brainbench** entry with its icon to your desktop's application menu, plus a `brainbench` command.
+
+Click the icon: it starts the local page server if needed and opens the bench. Then:
+1. **Allocated resources**: GPU memory cap, RAM for the model and per agent, cores per agent, simultaneous trials, context length. Hardware is detected and the values are checked against it. **On a rented cloud machine, set these before anything else** so the bench never uses more than you pay for.
+2. **Build the two images**: the Alpine agent and the model server. Then **check network isolation**.
+3. **Download the model** (default `Qwen/Qwen3.5-9B`), then start a trial from the cockpit.
+
+Other commands:
+- `./install.sh --lanceur`: reinstall only the launcher, for example after moving the folder;
+- `./install.sh --desinstaller`: remove the launcher; it also prints how to remove the bench and its data;
+- `brainbench --cockpit`, `--etat` (status), `--arreter` (stop the page server).
+
+Manual route: `sudo bash banc/installer-root.sh` then `./serve.sh`, and open `http://127.0.0.1:8778/banc.html`. Full walkthrough: **[MODE-EMPLOI.md](MODE-EMPLOI.md)** (French user guide).
+
+## How it has been used, and contributions welcome
+
+The two example studies were run mostly **through scripts that drive the daemon's API**: the researcher worked with Claude Code, and the scripts are now in [`outils/qualification/`](outils/qualification/). The visual cockpit was used much less. It works and is tested, but it is surely far from as clear or as pleasant as it could be. **Proposals to improve the interface are very welcome**: layout, readability, workflows, accessibility, anything. Open an issue or send a pull request; they will be reviewed and integrated gladly.
 
 ---
 

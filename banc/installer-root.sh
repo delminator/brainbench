@@ -6,8 +6,14 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 HUMAIN="${SUDO_USER:?lancer avec sudo depuis le compte qui utilise le lab}"
 R=/srv/labia
 
-echo "== 1. Paquets : tshark + Wireshark (analyse des captures), acl"
-dnf install -y wireshark-cli wireshark acl
+echo "== 1. Paquets : Podman, nftables, numpy, tshark (analyse des captures), acl"
+if command -v dnf >/dev/null; then
+  dnf install -y podman nftables python3-numpy wireshark-cli acl
+elif command -v apt-get >/dev/null; then
+  apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y podman nftables python3-numpy tshark acl uidmap passt
+else
+  echo "Gestionnaire de paquets inconnu : installer à la main podman, nftables, python3-numpy, tshark, acl" >&2
+fi
 
 echo "== 2. Utilisateur isolé labia (sans mot de passe, sans shell)"
 if ! id labia >/dev/null 2>&1; then
@@ -15,7 +21,9 @@ if ! id labia >/dev/null 2>&1; then
 fi
 usermod -aG video,render labia            # accès au GPU (ROCm)
 grep -q '^labia:' /etc/subuid || usermod --add-subuids 600000-665535 --add-subgids 600000-665535 labia
-setsebool -P container_use_devices on     # SELinux : /dev/kfd et /dev/dri dans les conteneurs
+if command -v selinuxenabled >/dev/null && selinuxenabled; then
+  setsebool -P container_use_devices on   # SELinux : /dev/kfd et /dev/dri dans les conteneurs
+fi
 
 echo "== 3. Isolation réseau (nftables), chargée à chaque démarrage"
 install -d -m 755 /etc/labia
@@ -68,4 +76,4 @@ echo
 echo "Fait. Vérifications :"
 nft list chain inet labia sortie | head -5 || true
 uctl --no-pager status labia-controle.service | head -4 || true
-echo "Page du lab : http://127.0.0.1:8778/banc.html (lancer ./serve.sh dans le lab)"
+echo "Page du lab : http://127.0.0.1:8778/banc.html (lanceur « Brainbench », ou ./serve.sh dans le dossier)"

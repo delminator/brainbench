@@ -5,6 +5,29 @@ chercher des chemins d'activation, les tester. Les noms des boutons sont ceux de
 
 ---
 
+
+## 0. Installer (v1.0)
+
+Depuis le dossier du dépôt, avec votre compte : `./install.sh`. Le script :
+- vérifie la machine ;
+- installe les paquets ;
+- lance la partie système avec sudo (`banc/installer-root.sh`, relisible avant de confirmer) ;
+- ajoute **Brainbench** au menu des applications, avec son icône.
+
+L'icône démarre le petit serveur de pages local et ouvre le banc.
+
+**Ressources allouées** (onglet « Machine et images », en premier). Réglez-les avant tout :
+- plafond de mémoire graphique du modèle ;
+- RAM du conteneur modèle et RAM par agent ;
+- cœurs par agent ;
+- nombre d'essais simultanés ;
+- contexte maximal.
+
+Le banc détecte le matériel et refuse les valeurs qui le dépassent. Il avertit si les plafonds cumulés dépassent la RAM de la machine, ou si la mémoire graphique est trop basse pour le modèle. Sur une machine louée, ce sont ces plafonds qui évitent de dépasser ce que vous payez. Les nouvelles valeurs valent pour le prochain chargement du modèle et les prochains essais.
+
+Ensuite : construire les images (agent Alpine, modèle), vérifier l'isolation, télécharger le modèle, puis passer au cockpit.
+`./install.sh --desinstaller` retire le lanceur et affiche comment retirer le reste.
+
 ## 1. Installation (une fois)
 
 1. **Prérequis** : Linux avec Podman rootless, nftables, systemd, Python 3.11+ avec numpy ; une carte graphique de 24 Go

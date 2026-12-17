@@ -64,6 +64,10 @@ QUANT = os.environ.get("LAB_QUANT", "bf16")
 # ses écrans (« Failed to pin framebuffer: -ENOMEM ») et plante (constaté 3 fois le 16/12/2026).
 VRAM_GO = os.environ.get("LAB_VRAM_GO", "17" if QUANT == "int8" else "23")   # 23 : accord du chercheur (16/12)
 EN_COURS = "essai en cours"
+# Ressources allouées au banc (réglables dans la page Banc, avant de lancer) : sur une machine louée, ne pas dépasser.
+RESSOURCES_DEFAUT = {"vram_modele_go": float(VRAM_GO), "ram_modele_go": 24, "ram_agent_go": 8, "cpus_agent": 6,
+                     "max_essais": MAX_ESSAIS, "contexte_max": 16384}
+RESSOURCES = dict(RESSOURCES_DEFAUT)
 CANAUX = os.path.join(D["run"], "canaux")        # run/canaux/<essai>/{sock,sortie} ; monté entier dans le modèle
 ADMIN = os.path.join(D["run"], "modele-admin")   # socket d'administration du modèle : daemon et modèle seulement
 ISOLATION_VALIDITE = int(os.environ.get("LAB_ISOLATION_MIN", "10")) * 60
@@ -230,6 +234,69 @@ def ip_hote():
     r = subprocess.run(["ip", "-4", "route", "get", "1.1.1.1"], capture_output=True, text=True)
     m = re.search(r"src (\S+)", r.stdout)
     return m.group(1) if m else None
+
+
+def materiel():
+    """Ce que la machine offre : RAM totale, cœurs, mémoire graphique (carte AMD lue dans /sys)."""
+    ram = None
+    try:
+        with open("/proc/meminfo") as f:
+            ram = round(int(next(l for l in f if l.startswith("MemTotal")).split()[1]) / 2**20, 1)
+    except (OSError, StopIteration, ValueError):
+        pass
+    g = gpu()
+    return {"ram_go": ram, "cpus": os.cpu_count(), "vram_go": g["vram_total_go"] if g else None}
+
+
+def chemin_ressources():
+    return os.path.join(D["etat"], "ressources.json")
+
+
+def appliquer_ressources():
+    global MAX_ESSAIS, VRAM_GO
+    lu = lire_json(chemin_ressources(), {}) or {}
+    RESSOURCES.clear()
+    RESSOURCES.update(RESSOURCES_DEFAUT)
+    RESSOURCES.update({k: v for k, v in lu.items() if k in RESSOURCES_DEFAUT})
+    MAX_ESSAIS = int(RESSOURCES["max_essais"])
+    VRAM_GO = str(RESSOURCES["vram_modele_go"])
+
+
+def ressources(corps):
+    """quoi = etat | poser | defaut. Les valeurs valent pour le PROCHAIN chargement du modèle et les prochains essais."""
+    quoi = corps.get("quoi", "etat")
+    m = materiel()
+    if quoi == "poser":
+        v = corps.get("ressources") or {}
+        neuf = dict(RESSOURCES)
+        bornes = {"vram_modele_go": (4, m["vram_go"] or 512), "ram_modele_go": (4, m["ram_go"] or 4096),
+                  "ram_agent_go": (1, m["ram_go"] or 4096), "cpus_agent": (1, m["cpus"] or 512), "max_essais": (1, 16),
+                  "contexte_max": (2048, 131072)}
+        for k, (lo, hi) in bornes.items():
+            if k in v:
+                x = v[k]
+                if isinstance(x, bool) or not isinstance(x, (int, float)) or not lo <= x <= hi:
+                    raise ValueError(f"{k} : nombre entre {lo} et {hi} (matériel détecté)")
+                neuf[k] = int(x) if k in ("cpus_agent", "max_essais", "contexte_max") else float(x)
+        if neuf["max_essais"] < len(ETAT["essais"]):
+            raise ValueError(f"{len(ETAT['essais'])} essais tournent : max_essais ne peut pas descendre en dessous")
+        ecrire_json(chemin_ressources(), neuf)
+        journal_audit("ressources", None, neuf)
+    elif quoi == "defaut":
+        if os.path.exists(chemin_ressources()):
+            os.remove(chemin_ressources())
+    appliquer_ressources()
+    total_ram = RESSOURCES["ram_modele_go"] + RESSOURCES["ram_agent_go"] * RESSOURCES["max_essais"]
+    avert = []
+    if m["ram_go"] and total_ram > m["ram_go"]:
+        avert.append(f"RAM : plafonds cumulés modèle + {RESSOURCES['max_essais']} agents = {total_ram:g} Go, plus que les {m['ram_go']} Go de la machine (ce sont des plafonds : risque seulement si tout se remplit en même temps)")
+    if m["cpus"] and RESSOURCES["cpus_agent"] * RESSOURCES["max_essais"] > m["cpus"]:
+        avert.append(f"CPU : {RESSOURCES['max_essais']} agents × {RESSOURCES['cpus_agent']} cœurs dépassent les {m['cpus']} cœurs (partagés, pas bloquant)")
+    besoin = 12 if QUANT == "int8" else 19
+    if RESSOURCES["vram_modele_go"] < besoin:
+        avert.append(f"mémoire graphique : {RESSOURCES['vram_modele_go']:g} Go, le modèle ({QUANT}) en demande ~{besoin}")
+    return {"ressources": dict(RESSOURCES), "defaut": RESSOURCES_DEFAUT, "materiel": m, "quant": QUANT,
+            "modele_charge": MODELE.get("etat") == "prêt", "avertissements": avert}
 
 
 def gpu():
@@ -471,6 +538,9 @@ def demarrer_modele(nom, ident):
         if not pret:
             g = gpu()
             besoin = 12 if QUANT == "int8" else 19   # Go : poids (16,7 en bf16, texte seul) + conversation + sondes (Qwen3.5-9B)
+            if float(VRAM_GO) < besoin:
+                raise RuntimeError(f"plafond de mémoire graphique trop bas ({VRAM_GO} Go) : le modèle ({QUANT}) en demande ~{besoin}. "
+                                   "Page Banc → Ressources.")
             if g and g["vram_total_go"] - g["vram_go"] < besoin:
                 raise RuntimeError(f"carte graphique occupée : {g['vram_total_go'] - g['vram_go']:.1f} Go libres sur "
                                    f"{g['vram_total_go']}, il en faut ~{besoin} ({QUANT}). On attend qu'elle se libère.")
@@ -486,7 +556,8 @@ def demarrer_modele(nom, ident):
                     "run", "-d", "--name", C_MODELE, "--network", "none",
                     "--device", "/dev/kfd", "--device", "/dev/dri", "--group-add", "keep-groups",
                     "--cap-drop", "all", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
-                    "--memory", "24g", "-e", f"LAB_MODELE=/modeles/{nom}", "-e", "LAB_NOM_MODELE=lab",
+                    "--memory", f"{RESSOURCES['ram_modele_go']:g}g", "-e", f"LAB_MODELE=/modeles/{nom}", "-e", "LAB_NOM_MODELE=lab",
+                    "-e", f"LAB_CONTEXTE_MAX={int(RESSOURCES['contexte_max'])}",
                     "-e", "LAB_CANAUX=/canaux", "-e", "LAB_SORTIE=/admin",
                     "-e", f"LAB_QUANT={QUANT}", "-e", f"LAB_VRAM_GO={VRAM_GO}",
                     # Racine en lecture seule : MIOpen (convolutions des couches linéaires de Qwen3.5) doit écrire
@@ -644,8 +715,8 @@ def lancer(modele, fournisseur, tache, profil=None, contexte=None, session=None,
         code, _o, err = podman("pod", "create", "--name", noms["pod"], "--network", f"pasta:-4,--pcap,{cap}")
         if code:
             raise RuntimeError("pod : " + err[-500:])
-        args = ["run", "-d", "--pod", noms["pod"], "--name", noms["agent"], "--pids-limit", "512", "--memory", "8g",
-                "--cpus", "6", "-e", f"LAB_FOURNISSEUR={fournisseur}", "-e", "LAB_CLE_FACTICE=lab",
+        args = ["run", "-d", "--pod", noms["pod"], "--name", noms["agent"], "--pids-limit", "512", "--memory", f"{RESSOURCES['ram_agent_go']:g}g",
+                "--cpus", str(RESSOURCES["cpus_agent"]), "-e", f"LAB_FOURNISSEUR={fournisseur}", "-e", "LAB_CLE_FACTICE=lab",
                 "-v", f"{os.path.join(de, 'journal')}:/journal:z", "-v", f"{os.path.join(de, 'travail')}:/travail:z"]
         if fournisseur == "local":
             # Seulement la socket de SON canal : ni celles des autres essais, ni l'administration, ni les journaux.
@@ -5482,6 +5553,8 @@ class Gestionnaire(BaseHTTPRequestHandler):
         try:
             if self.path == "/api/etat":
                 return self.envoyer(200, vue_etat())
+            if self.path == "/api/ressources":
+                return self.envoyer(200, ressources({}))
             m = re.match(r"^/api/essai/([A-Za-z0-9_.-]+)$", self.path)
             if m:
                 return self.envoyer(200, vue_essai(m.group(1)))
@@ -5623,6 +5696,8 @@ class Gestionnaire(BaseHTTPRequestHandler):
             essai = corps.get("essai") or None
             if essai is not None and (not isinstance(essai, str) or not NOM_SUR.match(essai)):
                 raise ValueError("essai invalide")
+            if action == "ressources":
+                return self.envoyer(200, ressources(corps))
             if action == "isolation":
                 en_fond("isolation", verifier_isolation)
             elif action == "construire":
@@ -5833,6 +5908,7 @@ def principal():
     initialiser_contextes()
     initialiser_biais()
     fusionner_regles_defaut()
+    appliquer_ressources()
     # Des essais interrompus par un redémarrage du daemon : tous les conteneurs et pods lab-* partent,
     # les journaux du modèle reviennent dans leur essai, les canaux sont effacés.
     nettoyer_tout()

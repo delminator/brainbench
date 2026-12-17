@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Brainbench
+GenericName=Agent and model observation bench
+Comment=Watch an AI agent and its model's neurons live, in an isolated lab
+Exec=@BIN@
+Icon=brainbench
+Terminal=false
+Categories=Development;
+Keywords=AI;LLM;interpretability;monitoring;neurons;agent;
+StartupNotify=false
+Actions=cockpit;arreter;
+
+[Desktop Action cockpit]
+Name=Open the cockpit
+Exec=@BIN@ --cockpit
+
+[Desktop Action arreter]
+Name=Stop the page server
+Exec=@BIN@ --arreter

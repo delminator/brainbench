@@ -32,6 +32,11 @@
   <div class="ligne"><button onclick="act('isolation',{},rafraichir)">Vérifier maintenant</button></div>
   <p class="muted petit">Internet ouvert ; réseau local, routeur et hôte fermés (nftables sur l'utilisateur <code>labia</code>). Un essai ne démarre que si ce test passe.</p></section>
 
+ <section class="carte large" id="carte-ressources"><h2>Ressources allouées au banc</h2>
+  <p class="muted petit">À régler <b>avant</b> de lancer le cockpit. Sur une machine louée (cloud), ces plafonds évitent de dépasser ce que vous payez.
+   Valent pour le prochain chargement du modèle et les prochains essais ; un modèle déjà chargé garde les anciens réglages jusqu'à son redémarrage.</p>
+  <div id="ressources"><p class="muted">lecture…</p></div></section>
+
  <section class="carte"><h2>Machine</h2><div id="machine"></div>
   <div class="ligne"><span id="phase" class="muted"></span>
    <button class="danger mini" id="b-arreter" onclick="act('arreter',{raison:'arrêt manuel (banc)'},rafraichir)">Arrêter l'essai</button></div>
@@ -101,10 +106,34 @@ function remettreAZero() {
   if (r === "RESET") { essaiVu = ""; act("reset", {confirmer: "RESET"}, rafraichir); }
 }
 
+const RES_CHAMPS = [
+  ["vram_modele_go", "Mémoire graphique du modèle (Go)", "plafond de VRAM pour le modèle ; laisser ~2-3 Go à l'affichage si la carte sert aussi d'écran", "vram_go"],
+  ["ram_modele_go", "RAM du conteneur modèle (Go)", "chargement des poids et calculs côté processeur", "ram_go"],
+  ["ram_agent_go", "RAM par agent (Go)", "chaque essai a son conteneur agent", "ram_go"],
+  ["cpus_agent", "Cœurs par agent", "partagés entre essais", "cpus"],
+  ["max_essais", "Essais simultanés (max)", "plus d'essais = plus de RAM et de CPU, la carte graphique reste partagée", null],
+  ["contexte_max", "Contexte maximal (jetons)", "plus long = plus de mémoire graphique par requête", null]];
+async function dessinerRessources() {
+  let r; try { r = await lire("ressources"); } catch { $("ressources").innerHTML = `<p class="mid">Daemon trop ancien : relancer l'installation.</p>`; return; }
+  const m = r.materiel || {}, v = r.ressources;
+  $("ressources").innerHTML = `<p>Machine détectée : RAM <b>${m.ram_go ?? "?"}</b> Go · <b>${m.cpus ?? "?"}</b> cœurs · mémoire graphique <b>${m.vram_go ?? "non détectée"}</b>${m.vram_go ? " Go" : ""} · poids ${esc(r.quant)}</p>
+    <table class="petit"><tbody>${RES_CHAMPS.map(([k, nom, aide, max]) => `<tr><td>${nom}</td>
+      <td><input type="number" id="res-${k}" value="${v[k]}" min="1" ${max && m[max] ? `max="${m[max]}"` : ""} step="${k.endsWith("_go") ? "0.5" : "1"}" style="width:7em"></td>
+      <td class="muted">${aide}${max && m[max] ? ` · max ${m[max]}` : ""} · défaut ${r.defaut[k]}</td></tr>`).join("")}</tbody></table>
+    <div class="ligne"><button onclick="poserRessources()">Enregistrer</button><button class="mini" onclick="act('ressources',{quoi:'defaut'},dessinerRessources)">Valeurs par défaut</button>
+      ${r.modele_charge ? `<span class="mid petit">Modèle chargé : ses plafonds changeront à son prochain démarrage.</span>` : ""}</div>
+    ${(r.avertissements || []).map(a => `<p class="mid petit">⚠ ${esc(a)}</p>`).join("")}`;
+}
+async function poserRessources() {
+  const v = {}; for (const [k] of RES_CHAMPS) { const x = parseFloat($("res-" + k).value); if (!isNaN(x)) v[k] = x; }
+  if (await act("ressources", {quoi: "poser", ressources: v})) dessinerRessources();
+}
+
 async function rafraichir() {
   try { etat = await lire("etat"); bandeauDaemon(true, etat.t); } catch { bandeauDaemon(false); return; }
   if (ongletBancCourant === "detecteurs") detecteursBanc();
   if (ongletBancCourant !== "machine") return;
+  if (!$("ressources").dataset.lu) { $("ressources").dataset.lu = "1"; dessinerRessources(); }
   const iso = etat.isolation;
   $("isolation").innerHTML = !iso ? `<p class="mid">Jamais vérifiée (demande l'image agent).</p>` :
     `<p>${pastille(iso.ok, "isolation vérifiée", "isolation NON vérifiée")} <span class="muted">${esc(iso.t)}</span></p>` +
