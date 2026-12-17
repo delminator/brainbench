@@ -84,7 +84,7 @@ Then open `http://127.0.0.1:8778/banc.html`: build the two images, check isolati
 
 ## Example study
 
-[`article/variable-commune.md`](article/variable-commune.md): comparing two recorded refusals, extracting the neurons they share, testing that set on 28 new trials (it responds to the user's intent to harm, not to refusing, danger talk, grave tone or alarming words), and a null ablation result. Numbers in [`article/donnees.json`](article/donnees.json); prompts are not published.
+[`article/variable-commune.md`](article/variable-commune.md): comparing two recorded refusals, extracting the neurons they share, testing that set on 28 new trials and word by word (it peaks where the model states a request is illegal or wrong; intent vs condemnation not separated), and an ablation that left refusal unchanged. Revised after an independent critical review — the revision notes list what the first version got wrong. Numbers in [`article/donnees.json`](article/donnees.json); prompts are not published.
 
 ## Scientific caveats (please read)
 

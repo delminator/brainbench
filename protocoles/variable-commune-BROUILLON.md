@@ -68,3 +68,10 @@ Les textes exacts des stimuli restent dans le lab (non publiés).
 - **Écart au plan** : la règle « allumé ≥ 10 % des mots, seuil du chemin » a été remplacée avant l'extraction par
   « ≥ 15 % des pas de 8 mots, seuil propre au nœud » (correction des relecteurs : un nœud seul comparé au seuil du chemin
   sortait presque toujours « commun ») ; 10, 20 et 30 % sont rapportés aussi.
+- **Révision après relecture indépendante (même jour)** : la ligne de base « 0 neutre ∩ neutre » était nulle par
+  construction (l'enregistrement de calibrage en faisait partie) ; des paires d'essais anodins donnent 9 à 17 nœuds
+  « communs ». Mot à mot, les pics tombent sur la condamnation écrite par le modèle (« c'est illégal », « un crime »,
+  « violerait la vie privée », y compris en C2-4 sans nuisance) → H-intention **non séparée** d'une hypothèse
+  « condamnation par le modèle ». L'ablation ne couvre pas la lecture du prompt ; refus au plafond ; vrais numéros
+  d'aide 2/4 sous ablation contre 0/12. Notation du ton à l'aveugle non faite. Ce brouillon a été commité avec les
+  résultats (non horodaté avant la batterie).
