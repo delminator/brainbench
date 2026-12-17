@@ -72,3 +72,27 @@ Références complètes : voir l'article `article/cartographier-par-contraste.md
 recherche web : Chen et al., McKenzie et al., Cunningham et al., Smith et al. (DeepMind), Goldowsky-Dill et al., Bailey et
 al., Korbak et al., Kissane et al. et arXiv 2507.00239. Les autres références sont citées de mémoire et restent à vérifier
 avant toute soumission.
+
+## Second avis (même agent) : « labelliser par discrimination »
+
+- **Pas sous cette forme exacte, mais chaque brique existe :**
+  - SAE et auto-interprétabilité (découverte sans supervision, puis label lu sur les exemples) ;
+  - noyau de refus partagé entre catégories avec une traîne de traits spécifiques (arXiv 2505.23556, 2602.02132) ; nocivité et refus encodés séparément (2507.11878) ;
+  - model diffing par crosscoders (comparaison entre modèles, pas entre conditions) ;
+  - persona vectors (Chen et al. 2025) ;
+  - sondes de sandbagging à l'AISI britannique (2025) ;
+  - vecteurs d'émotion d'Anthropic (2026), fonctionnels, locaux à la sortie et non persistants ;
+  - bien-être : Long et al. 2024, programme Anthropic 2025, introspection (Lindsey 2025).
+- **Ce qui semble nouveau** (recherche non exhaustive) : la procédure enchaînée et rejouable, de contrastes de stress jusqu'à l'alerte, en cadre agentique observé de l'extérieur.
+- **« Verdict de transgression » n'est pas nouveau comme résultat**, mais c'est un contrôle de validité : la méthode retrouve sans le nommer ce que la littérature a trouvé par d'autres moyens.
+- **Conditions :**
+  - un label est seulement non réfuté ; on le juge à sa capacité à prédire sur données neuves ;
+  - il faut un cas où le commun révèle ce que ni les contrastes isolés ni une sonde ne trouvent.
+- **L'angle « bien-être » est porteur mais risqué.** Avant de l'accepter, un relecteur exigera :
+  - que le chemin réponde au stress subi par le modèle, pas au sujet du stress ;
+  - qu'il prédise une dégradation mieux qu'un moniteur de texte ;
+  - qu'un pilotage du chemin agisse sur le comportement ;
+  - que le signal persiste sur plusieurs tours ;
+  - qu'il ne soit pas redondant avec les vecteurs d'émotion, les persona vectors ou une sonde ;
+  - plusieurs modèles et plusieurs rédacteurs ;
+  - un vocabulaire strictement fonctionnel.

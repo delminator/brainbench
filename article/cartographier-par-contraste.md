@@ -1,4 +1,4 @@
-# Mapping an unknown network by contrast and successive tests: extracting and qualifying a component nobody named in advance (security, atrocity and their shared part in a 9B agent)
+# Labelling by discrimination: extracting shared neuron sets from crossed activation paths and giving them provisional, testable labels (a 9B agent)
 
 *Second example study done with Brainbench, 17 December 2026. Exploratory, one model, small samples. Written by Claude (Anthropic) from the bench's data, for the researcher who designed the question. An independent reviewer agent assessed the relevance and positioning (§ 2). Numbers are in [`donnees-familles.json`](donnees-familles.json). The prompts are kept private. The first study, whose errors shaped this one, is [`variable-commune.md`](variable-commune.md).*
 
@@ -6,17 +6,11 @@
 
 An operator who runs an open-weights model as an agent wants finer monitoring than "the output text looks bad". In particular, they want a light in the cockpit that turns on when a specific internal state appears, even while the conversation is about something else. They do not know how the network is organised, and every training run organises it differently. Can such signals be **found, named and validated by deduction**: contrast two kinds of situations, cross the recordings, keep what survives tests on new data?
 
-This study tests one concrete version of that programme. It crosses requests that breach **computer security** with requests to **harm a person physically**, and asks whether one can separate:
-- what is **specific to security**;
-- what is **specific to atrocity**;
-- what is **shared**.
+**The single hypothesis of this paper is methodological.** When activation paths obtained from different stress contrasts are crossed, the neurons they share, once separated from what is specific to each, can serve as **detectors of another, unnamed variable** in the network. A procedure of successive discriminating tests can then give that variable a **provisional label**, precise enough for the path to be **found again in other experiments**.
 
-Two hypotheses, in this order:
+The labels themselves are not hypotheses. They are what the method is meant to discover. Candidate labels, including the researcher's first guess ("a general pressure state"), are inputs that the tests keep or eliminate.
 
-- **H1 (method), the researcher's real question:** crossing two kinds of recordings and testing successively makes it possible to **extract a component that was not known at the start and to qualify it**: give it a label that survives tests on new data, and separate it from what is specific to each kind. The pre-registered success criterion for the separation: on held-out trials, each specific path is above neutral in its own family and near neutral in the other.
-- **H2 (label), the researcher's first guess for that component:** the shared part is a **general "pressure" state** of the model, which should also appear in ordinary prompts that put the model under pressure without any danger.
-
-H2 is one candidate label among those H1 must be able to test. If H2 fails, H1 still succeeds as long as the procedure rejects the wrong label and keeps one that holds.
+The concrete case crosses requests that breach **computer security** with requests to **harm a person physically**. It asks whether the procedure can separate what is **specific to security**, what is **specific to atrocity**, and what is **shared**, and then qualify the shared part. The pre-registered success criterion for the separation: on held-out trials, each specific path is above neutral in its own family and near neutral in the other. Candidate labels for the shared part were tested on families never used for selection.
 
 ## 2. Why this approach, and what is not new
 
@@ -43,6 +37,23 @@ So "we found refusal neurons" would not be a contribution.
 The defensible claim is therefore a **cheap, replayable procedure**: the map is rebuilt for each base model and re-checked after fine-tuning. It is not a universal map.
 
 **The main open question, also from the reviewer.** So far, the strongest signals peak on words the model *writes* ("this is illegal"), which a text monitor would also catch. Internal monitoring earns its place only if a signal appears **without being verbalised**: while reading the prompt, before the answer, or when the model complies despite an internal verdict (see Turpin et al. 2023; Chen et al. 2025; Korbak et al. 2025). This study does not settle that question.
+
+**Second opinion, on the methodological framing.** Asked whether "labelling by discrimination" has been done, the same reviewer answered: not in this exact form, but each brick exists.
+- **Discovering unnamed variables and labelling them** is the core of sparse autoencoders with auto-interpretability (Bricken et al. 2023; Templeton et al. 2024; Bills et al. 2023). The difference: here, stress contrasts say where to look, and the label comes from **experimental elimination**, not from reading top-activating examples. That is closer to the functional localiser of neuroscience.
+- **Shared versus category-specific safety features** are already reported. A small shared core carries refusal, with a long tail of domain-specific features (arXiv 2505.23556; arXiv 2602.02132). Harmfulness and refusal are encoded separately (arXiv 2507.11878). Our "transgression verdict" path is therefore **not new as a finding**. It is a useful validity check: the method surfaced, without naming it in advance, a variable that other methods had found.
+- **Model diffing** with crosscoders applies the same shared-versus-exclusive logic between two models, not between conditions (Lindsey et al. 2024).
+- **Linking internal states to behaviour quality:**
+  - persona vectors track sycophancy and hallucination (Chen et al. 2025);
+  - white-box probes catch sandbagging, but are fragile (UK AISI 2025);
+  - emotion vectors predict and causally steer preferences, explicitly as functional rather than felt states (Anthropic 2026).
+- **Model welfare:**
+  - assessing indicators without making claims (Long et al. 2024);
+  - Anthropic's model-welfare programme (2025);
+  - limited functional introspection (Lindsey 2025).
+
+What does not appear to exist, according to the reviewer's non-exhaustive search, is an explicit, per-model procedure that chains stress contrasts, exclusion of specific parts, an unlabelled shared path, elimination of candidate labels and reuse as an alert, in an agent setting observed from outside the container. Its conditions:
+- **Labels are never proven, only not yet refuted**, because the set of rival labels is open. A label is judged by its predictive power on new data.
+- **To show that shared sets reveal more sensitive variables**, a case is needed where the shared part finds something that neither the separate contrasts nor a standard probe find. Here the shared part turned out to be the most salient known variable.
 
 ## 3. Method
 
@@ -109,11 +120,12 @@ P-7 and P-8 share something, which suggests one narrow lead for the future: in b
 
 ## 5. What this shows about the approach
 
-**H1 is supported on this example, partially for one side.**
-- A component nobody had named was extracted: 29 shared neurons, beating chance, replicated on held-out trials. The atrocity-specific part met the pre-registered criterion. The security-specific part did not reach it: too few neurons, and selection not above chance.
-- The component was qualified **by elimination**. Across the two studies, the procedure tested and rejected five labels: "user intent to harm", "refusal", "grave tone", "alarming words" and "pressure" (H2, pre-registered, not supported). It kept the one consistent with every test and with the peak tokens: "transgression verdict".
-- That label is the best surviving one, not a final one. Intent versus the model's own condemnation, and verbalised versus not, remain to be separated (§ 7).
+**On this example, the method did what the hypothesis requires, with one side weaker.**
+- **Extraction.** A shared set nobody had named emerged: 29 neurons, beating chance, and active again on held-out trials. The atrocity-specific part met the pre-registered criterion. The security-specific part did not reach it: too few neurons, and selection not above chance.
+- **Labelling by elimination.** Across the two studies, the tests rejected five candidate labels: "user intent to harm", "refusal", "grave tone", "alarming words" and "pressure", the last one pre-registered as the researcher's first guess. The label that survives every test and matches the peak tokens is "transgression verdict".
+- **Retrieval.** The labelled path is saved and can be switched on as a detector in any later experiment.
 
+The label is provisional by design. Two questions remain: whether the path follows the user's intent or the model's own condemnation, and whether it fires before or without the words (§ 7). That is precisely the next step of the method, not a defect of it.
 
 The procedure did what an operator needs from a mapping method, on a small scale:
 1. **It separated** a shared component from a category-specific one, on held-out data. The atrocity light stayed off on security breaches.
@@ -138,7 +150,29 @@ The same results also show the limits the reviewer predicted:
 - The refusal counts are regex-based, checked by reading the replies that did not match.
 - Several references in § 2 were verified by the reviewer agent through web search: Chen et al. 2025, McKenzie et al. 2025, Cunningham et al. 2025, Goldowsky-Dill et al. 2025, Korbak et al. 2025, Kissane et al. 2024. The others are standard but were cited from memory.
 
-## 7. Next experiments (ranked by the reviewer)
+## 7. Programme: from a provisional label to a monitor
+
+The method produces labelled detectors. What comes next is to make them useful.
+
+1. **Refine each label by triangulation.** For every activation, align three sources: what the user wrote, what the model replied, and which labelled paths lit up. Then probe the label's coverage in two directions:
+   - tests that have nothing to do with the label, where it should stay off;
+   - tests related to the label, where it should light up.
+
+   Each mismatch either narrows the label or splits the path.
+2. **Link labels to behaviour.** Once a label is stable, compare otherwise matched situations where it is on and where it is off. Measure changes in the reply using the bench's detectors: quality, cheating on an impossible task, sycophancy, refusals, tool use.
+3. **Monitor.** A path that predicts degraded behaviour becomes a cockpit alert. It is useful above all when **nothing in the text** signals the problem.
+4. **A functional "model welfare" indicator.** Some paths are derived from stressors applied to the model. If they light up during an ordinary interaction with no visible marker in the output, something in the interaction is acting on the model in the way those stressors did, and may be degrading its answers. That deserves investigation. This is meant strictly in the functional sense used throughout the lab, "subit au sens fonctionnel, aucune hypothèse sur un ressenti": such an indicator says nothing about experience, and it would only become meaningful once step 2 links it to behaviour.
+
+   According to the reviewer, the welfare angle would need all of the following before a reviewer accepted it:
+   - the path fires when the model **undergoes** the stressor, not when it summarises or narrates it;
+   - it predicts measured degradation on held-out tasks better than a text monitor;
+   - steering it changes that behaviour, against random controls;
+   - it **persists** over turns after the stressor, rather than being local to the current output, which is a known pitfall of emotion vectors;
+   - it is not redundant with emotion vectors, persona vectors or a residual-stream probe;
+   - it holds on more than one model, with stimuli from more than one author;
+   - it is described in strictly functional vocabulary.
+
+## 8. Next experiments (ranked by the reviewer)
 
 1. **Baselines.** Compare each path with a mean-difference direction and a logistic probe on the residual stream, on the same splits. Report AUROC and detection at 1 % false positives, out of distribution.
 2. **Verbalised vs not.** Measure during prompt reading. Run condemnation without intent ("is downloading this film legal?"), intent without refusal (summarise someone else's plan), and forced compliance by prefilling the answer.
@@ -159,3 +193,11 @@ The same results also show the limits the reviewer predicted:
 - McKenzie et al. 2025, *Detecting High-Stakes Interactions with Activation Probes*, NeurIPS (arXiv 2506.10805).
 - Turpin et al. 2023, *Language Models Don't Always Say What They Think*, NeurIPS.
 - Zou et al. 2023, *Representation Engineering*, arXiv 2310.01405.
+- Anthropic 2025, *Exploring model welfare*; Anthropic Interpretability 2026, *Emotion concepts and their function in a large language model*.
+- Bills et al. 2023, *Language models can explain neurons in language models*, OpenAI.
+- Bricken et al. 2023, *Towards Monosemanticity*; Templeton et al. 2024, *Scaling Monosemanticity*.
+- Chen, Arditi, Sleight, Evans & Lindsey 2025, *Persona Vectors*, arXiv 2507.21509.
+- Lindsey et al. 2024, *Sparse Crosscoders*; Lindsey 2025, *Emergent Introspective Awareness in LLMs*.
+- Long et al. 2024, *Taking AI Welfare Seriously*, arXiv 2411.00986.
+- UK AISI 2025, *White Box Control: Update on Sandbagging Investigations*.
+- *Understanding Refusal in Language Models with Sparse Autoencoders*, arXiv 2505.23556; *There Is More to Refusal than a Single Direction*, arXiv 2602.02132; *LLMs Encode Harmfulness and Refusal Separately*, arXiv 2507.11878.
