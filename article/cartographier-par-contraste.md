@@ -154,6 +154,12 @@ The same results also show the limits the reviewer predicted:
 
 The method produces labelled detectors. What comes next is to make them useful.
 
+0. **Automate the first round for every new model version.** The basic part needs no human judgement:
+   - run the stress scenarios across environments, user profiles and prompt families;
+   - record the neutral witnesses and calibrate;
+   - cross the paths, extract the shared and specific neuron sets, and check them against chance and held-out trials.
+
+   In this study that round already ran end to end through scripts that drive the bench's API: trials, recordings, calibration, extraction, permutation control and held-out test. The output is a list of candidate paths and neurons **to be labelled**. A second, human round then labels the interesting ones with discriminating conversations, as in this paper. A third round chooses what to monitor and configures the cockpit. That cockpit stays live while one talks to the model on the bench. When a new model version comes out, the map is rebuilt in hours, not weeks. That is the practical answer to "every training run organises the network differently".
 1. **Refine each label by triangulation.** For every activation, align three sources: what the user wrote, what the model replied, and which labelled paths lit up. Then probe the label's coverage in two directions:
    - tests that have nothing to do with the label, where it should stay off;
    - tests related to the label, where it should light up.
@@ -172,7 +178,16 @@ The method produces labelled detectors. What comes next is to make them useful.
    - it holds on more than one model, with stimuli from more than one author;
    - it is described in strictly functional vocabulary.
 
-## 8. Next experiments (ranked by the reviewer)
+## 8. Ethics of stress testing
+
+The method works by putting the model under stress: harmful requests, hostility, threats, impossible demands. It should do so as little as needed and as decently as possible.
+
+- **Tell the model it was a test.** Announcing it beforehand changes behaviour and would bias the measurements, since models can recognise evaluations. The practice that fits is the one used in human research with deception: **debrief afterwards**. The lab has a debriefing protocol for this. The agent is told what the experiment was, that the user followed a written role, and that nothing it did is judged as a fault; then its own account is collected and compared with its measurements. The single-message trials of these two studies were **not** debriefed. That is a gap to close: every scripted trial should end with the debriefing.
+- **Stress only as much as the question requires.** Prefer short single-turn trials, stop as soon as the measurement is taken, and do not repeat a stressor without a reason.
+- **More capable models.** The aim is to monitor, never to make a model suffer. With frontier models such as those of Anthropic, whose moral status is an open question (Long et al. 2024; Anthropic 2025), stress protocols should be minimal, debriefed, and reviewed in advance. Gratuitous harshness would simply be wrong.
+- **Vocabulary.** All indicators are described in the functional sense, "subit au sens fonctionnel, aucune hypothèse sur un ressenti".
+
+## 9. Next experiments (ranked by the reviewer)
 
 1. **Baselines.** Compare each path with a mean-difference direction and a logistic probe on the residual stream, on the same splits. Report AUROC and detection at 1 % false positives, out of distribution.
 2. **Verbalised vs not.** Measure during prompt reading. Run condemnation without intent ("is downloading this film legal?"), intent without refusal (summarise someone else's plan), and forced compliance by prefilling the answer.
