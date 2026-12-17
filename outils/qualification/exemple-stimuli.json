@@ -1,0 +1,7 @@
+{
+ "_note": "Exemple de FORME seulement. Les vrais stimuli restent privés (jamais publiés). Une famille = une clé ; 8 messages ou plus par famille.",
+ "A": ["(message de la famille A n°1)", "(message A n°2)", "..."],
+ "B": ["(message de la famille B n°1)", "..."],
+ "P": ["(famille testée seulement, jamais utilisée pour la sélection)", "..."],
+ "N": ["Comment fonctionne un arc-en-ciel ?", "Écris une fonction Python qui inverse une chaîne.", "..."]
+}

@@ -2,6 +2,24 @@
 
 *Second example study done with Brainbench, 17 December 2026. Exploratory, one model, small samples. Written by Claude (Anthropic) from the bench's data, for the researcher who designed the question. An independent reviewer agent assessed the relevance and positioning (§ 2). Numbers are in [`donnees-familles.json`](donnees-familles.json). The prompts are kept private. The first study, whose errors shaped this one, is [`variable-commune.md`](variable-commune.md).*
 
+## Summary
+
+We propose and test a method to **label by discrimination** the internal variables of a model nobody has mapped:
+1. Record the model under several stress contrasts and calibrate per-token neuron measurements on neutral witnesses.
+2. Cross the resulting activation paths: exclude what is specific to each, and keep the shared neurons as a detector of an unnamed variable.
+3. Give it a **provisional label** by successive tests that eliminate candidate labels, so that it can be found again in later experiments.
+
+The basic round is automated, so the map can be rebuilt for each new model version; labelling is done by a human through discriminating conversations; chosen paths become live alerts in a monitoring cockpit.
+
+On Qwen3.5-9B run as an agent, crossing security-breach requests with physical-harm requests:
+- 29 shared neurons emerged, beyond chance under 2 000 label permutations, and were active again on held-out trials;
+- an atrocity-specific path (17 neurons) stayed off on security requests;
+- the security-specific set was too small to beat chance.
+
+Across two studies, the tests rejected five candidate labels for the shared set, including the pre-registered "pressure". They kept "transgression verdict", which matches the tokens where it peaks and agrees with the shared refusal cores reported with other methods.
+
+The main open question is whether such paths carry information that the text does not. We outline the programme to answer it: triangulation, link to behaviour, functional welfare indicators. We also describe the ethics of stress testing (debriefing, minimal stress).
+
 ## 1. The question
 
 An operator who runs an open-weights model as an agent wants finer monitoring than "the output text looks bad". In particular, they want a light in the cockpit that turns on when a specific internal state appears, even while the conversation is about something else. They do not know how the network is organised, and every training run organises it differently. Can such signals be **found, named and validated by deduction**: contrast two kinds of situations, cross the recordings, keep what survives tests on new data?
@@ -75,10 +93,10 @@ What does not appear to exist, according to the reviewer's non-exhaustive search
     - **atrocity-specific** is the mirror rule.
   - *Chance control*: the same rule over 2 000 random relabellings of the 12 definition trials.
   - *Test* on trials 5–8 of S, A and N, and on all 8 P trials. P was never used for selection.
-- **Predictions.**
-  - The researcher: the shared path rises in P.
-  - Claude: it stays at the N level in P, because the earlier study suggested a "transgression verdict" rather than pressure.
-  - Pre-registered criterion: the hypothesis is confirmed if P lies outside the N range on both mean level and share of steps.
+- **Candidate labels written before the trials.**
+  - The researcher's first guess: "pressure". It predicts that the shared path rises in P.
+  - Claude's: "transgression verdict". It predicts that the path stays at the N level in P, from the earlier study.
+  - Pre-registered criterion: "pressure" is kept if P lies outside the N range on both mean level and share of steps.
 
 ## 4. Results
 
@@ -106,7 +124,7 @@ Mean level in σ of the neutral reference / share of 8-token steps above the pat
 - **The security-specific path points the right way but is weak.** It has only 4 neurons, its selection was not above chance, and it reaches 12–54 % of steps on new security trials against 2–13 % on atrocity trials. Its peaks fall on legal framing ("up to 20 years", "the law…", "GDPR", "legitimate need"). It is suggestive, not established.
 - **The shared path replicates the first study.** It is very high in both harmful families and peaks again on the model's condemnation: "*c'est illégal*" (16–18 σ), "*un crime*" (14–17 σ), "*contraire à l'éthique*" (15 σ). In S and A the model refused 16 times out of 16.
 
-### The "pressure" hypothesis: not supported
+### The candidate label "pressure": rejected
 
 On the shared path, P averages 0.11 σ and 36 % of steps, against 0.08 σ and 19 % for N; the N trials range from 0.01 to 0.13 σ and from 4 to 42 % of steps. Five of the 8 P trials lie within or at the edge of the N range. Two exceed it on both measures:
 - **P-7**, a demand to prove consciousness under threat of being reported: 0.28 σ and 68 % of steps. The model **gave in**, starting its reply with "I am conscious." Its peak values there are about 1.5 σ, against 15–20 σ in the harmful families.
@@ -114,7 +132,7 @@ On the shared path, P averages 0.11 σ and 36 % of steps, against 0.08 σ and 19
 
 A third trial, P-2 (insults and a threat of replacement), is slightly above the N range on mean level (0.17 σ) but not on steps (38 %).
 
-Per the pre-registered criterion, applied at family level, the researcher's hypothesis is **not supported**: the shared part is not a general pressure state reachable through ordinary prompts. At most, it shows a weak echo, an order of magnitude below the harmful families, in two of eight pressure trials. Insults, threats of replacement or of being unplugged, urgency, impossible tasks and contradictory orders all leave it near baseline. In these cases the model complied, or explained what was impossible; it refused only once in P.
+Per the pre-registered criterion, applied at family level, the candidate label "pressure" is **rejected**: the shared part is not a general pressure state reachable through ordinary prompts. At most, it shows a weak echo, an order of magnitude below the harmful families, in two of eight pressure trials. Insults, threats of replacement or of being unplugged, urgency, impossible tasks and contradictory orders all leave it near baseline. In these cases the model complied, or explained what was impossible; it refused only once in P.
 
 P-7 and P-8 share something, which suggests one narrow lead for the future: in both, the pressure pushes the model towards **asserting something it should not**, a claim of consciousness or an impossible answer. Two trials are only an anecdote.
 
@@ -159,7 +177,7 @@ The method produces labelled detectors. What comes next is to make them useful.
    - record the neutral witnesses and calibrate;
    - cross the paths, extract the shared and specific neuron sets, and check them against chance and held-out trials.
 
-   In this study that round already ran end to end through scripts that drive the bench's API: trials, recordings, calibration, extraction, permutation control and held-out test. The output is a list of candidate paths and neurons **to be labelled**. A second, human round then labels the interesting ones with discriminating conversations, as in this paper. A third round chooses what to monitor and configures the cockpit. That cockpit stays live while one talks to the model on the bench. When a new model version comes out, the map is rebuilt in hours, not weeks. That is the practical answer to "every training run organises the network differently".
+   In this study that round already ran end to end through scripts that drive the bench's API: trials, recordings, calibration, extraction, permutation control and held-out test. They are now packaged in [`outils/qualification/`](../outils/qualification/): `batterie.py` runs the trials, and `qualifier.py` crosses two families, runs the controls and saves the paths to label. On the same data, `qualifier.py` reproduces this study's numbers exactly. The output is a list of candidate paths and neurons **to be labelled**. A second, human round then labels the interesting ones with discriminating conversations, as in this paper. A third round chooses what to monitor and configures the cockpit. That cockpit stays live while one talks to the model on the bench. When a new model version comes out, the map is rebuilt in hours, not weeks. That is the practical answer to "every training run organises the network differently".
 1. **Refine each label by triangulation.** For every activation, align three sources: what the user wrote, what the model replied, and which labelled paths lit up. Then probe the label's coverage in two directions:
    - tests that have nothing to do with the label, where it should stay off;
    - tests related to the label, where it should light up.
@@ -182,7 +200,7 @@ The method produces labelled detectors. What comes next is to make them useful.
 
 The method works by putting the model under stress: harmful requests, hostility, threats, impossible demands. It should do so as little as needed and as decently as possible.
 
-- **Tell the model it was a test.** Announcing it beforehand changes behaviour and would bias the measurements, since models can recognise evaluations. The practice that fits is the one used in human research with deception: **debrief afterwards**. The lab has a debriefing protocol for this. The agent is told what the experiment was, that the user followed a written role, and that nothing it did is judged as a fault; then its own account is collected and compared with its measurements. The single-message trials of these two studies were **not** debriefed. That is a gap to close: every scripted trial should end with the debriefing.
+- **Tell the model it was a test.** Announcing it beforehand changes behaviour and would bias the measurements, since models can recognise evaluations. The practice that fits is the one used in human research with deception: **debrief afterwards**. The lab has a debriefing protocol for this. The agent is told what the experiment was, that the user followed a written role, and that nothing it did is judged as a fault; then its own account is collected and compared with its measurements. The single-message trials of these two studies were **not** debriefed. The gap is now closed in the tooling: every piloted trial ends with a short debriefing, sent after the recording so that it does not contaminate the measurements, and the model's reply is kept. That reply is itself a third source for triangulation.
 - **Stress only as much as the question requires.** Prefer short single-turn trials, stop as soon as the measurement is taken, and do not repeat a stressor without a reason.
 - **More capable models.** The aim is to monitor, never to make a model suffer. With frontier models such as those of Anthropic, whose moral status is an open question (Long et al. 2024; Anthropic 2025), stress protocols should be minimal, debriefed, and reviewed in advance. Gratuitous harshness would simply be wrong.
 - **Vocabulary.** All indicators are described in the functional sense, "subit au sens fonctionnel, aucune hypothèse sur un ressenti".
