@@ -60,7 +60,7 @@ function dessinerEnregistrements() {
         <button class="mini" data-enrsuppr="${esc(m.id)}" title="Supprimer">✕</button></td></tr>`).join("")}</table>`;
   if (ENR.comparer.length) h += htmlComparaison();
   if (R) {
-    const q = R.meta.requetes, absents = (R.meta.chemins || []).filter(id => !(G.etiquettes || []).some(x => x.id === id && x.visible !== false));
+    const q = R.meta.requetes, absents = (R.meta.chemins || []).filter(id => !(G.etiquettes || []).some(x => x.id === id && estSuivi(x)));
     h += `<div class="enr-relu"><b>Relecture : ${esc(R.meta.nom)}</b> · requête ${R.k + 1}/${q.length}
         <button class="mini" id="enr-prec" ${R.k > 0 ? "" : "disabled"}>◀ précédente</button>
         <button class="mini" id="enr-suiv" ${R.k < q.length - 1 ? "" : "disabled"}>suivante ▶</button>
@@ -116,7 +116,7 @@ function htmlComparaison() {
     <button class="mini" id="enr-comp-fermer">fermer</button>`;
   if (C2?.charge) return h + `<p class="petit muted">chargement…</p></div>`;
   if (!C2?.recs || C2.recs.length < 2) return h + `</div>`;
-  const chemins = (G.etiquettes || []).filter(x => x.chemin && x.visible !== false);
+  const chemins = (G.etiquettes || []).filter(x => x.chemin && estSuivi(x));
   if (!chemins.length) return h + `<p class="gs-vide">Coche des chemins dans le panneau « Chemins enregistrés » (dans le Rapport, il apparaît en haut dès qu'une relecture est ouverte : « ▶ relire »). Pour affiner, cocher les versions calibrées (badge v, suffixe -v2).</p></div>`;
   const decal = r => {   // index du pas d'alignement
     const t = ENR.alignement === "marque" ? r.meta.marques?.[0]?.t : ENR.alignement === "alerte" && r.meta.alertes?.[0] ? Date.parse(r.meta.alertes[0].t) / 1000 : null;
@@ -229,7 +229,8 @@ function produitsExtraction(C2) {
 let EXTRACTION_EN_COURS = false;
 async function creerCheminAffinage(quoi) {
   if (EXTRACTION_EN_COURS) return;
-  const C2 = ENR.comp, chemins = (G.etiquettes || []).filter(x => x.chemin && x.visible !== false && !estCommun(x)), L = affinageDe(chemins, C2);
+  const C2 = ENR.comp, chemins = (G.etiquettes || []).filter(x => x.chemin && estSuivi(x) && !estArchive(x) && !estCommun(x)), L = affinageDe(chemins, C2);
+  const cle = "extraction:" + C2.recs.map(r => r.meta.id).join("+");
   // au plus 32 nœuds par chemin : on garde les communs les plus nets (allumés le plus souvent dans le MOINS actif des deux)
   const cand = L.filter(x => x.classe === "commun").sort((x, y) => Math.min(y.a.f, y.b.f) - Math.min(x.a.f, x.b.f)).slice(0, 32);
   const communs = new Set(cand.map(x => x.nd.couche + "/" + x.nd.neurone));
@@ -238,7 +239,10 @@ async function creerCheminAffinage(quoi) {
   if ((G.etiquettes || []).length + aFaire > 64) return alert(`Trop de chemins (${G.etiquettes.length} + ${aFaire} > 64) : supprimer d'abord des chemins inutiles.`);
   const def = {source: "enregistrements", enregistrements: C2.recs.map(r => r.meta.id), seuil_actif: ENR.seuilActif, cree: new Date().toISOString().slice(0, 19)};
   const ajouter = async e => { const r = await chOp("ajouter", e.id, {etiquette: e}); if (r?.ancien) return !!(await poserEtiquettes([...G.etiquettes, e])); return !!r; };
-  const masquer = async e => { const r = await chOp("visible", e.id, {visible: false}); if (r?.ancien) await poserEtiquettes(G.etiquettes.map(x => x.id === e.id ? {...x, visible: false} : x)); };
+  // archivé (pas seulement décoché) : rangé dans « archivés » du panneau, et l'annulation sait exactement quoi restaurer
+  const masquer = async e => { const r = await chOp("visible", e.id, {visible: false, archive: cle}); if (r?.ancien) await poserEtiquettes(G.etiquettes.map(x => x.id === e.id ? {...x, visible: false, archive: cle} : x));
+    if (CH.selR) CH.selR = CH.selR.filter(x => x !== e.id); };
+  const montrer = id => { if (CH.selR && !CH.selR.includes(id)) CH.selR = [...CH.selR, id]; };
   const msg = [];
   EXTRACTION_EN_COURS = true;
   try {
@@ -249,6 +253,7 @@ async function creerCheminAffinage(quoi) {
       const ok = await ajouter({id: "ch-" + Date.now().toString(36), nom: nom.slice(0, 60), couleur: couleurLibre(), chemin: true, visible: true, seuil: 1, noeuds: cand.map(x => ({...x.nd})), liens: [],
         a_labelliser: !label.trim(), note: `Nœuds allumés dans les deux enregistrements (${noms.join(" / ")}). Seuil du chemin à recalibrer.`, definition: {...def, role: "commun"}});
       if (!ok) { msg.push("échec de la création du chemin commun : rien d'autre n'a été fait"); return; }
+      montrer(G.etiquettes[G.etiquettes.length - 1]?.id);
       msg.push(`chemin commun « ${nom} » créé (${communs.size} nœuds)`);
     }
     if (quoi === "affiner" || quoi === "extraire") {
@@ -264,13 +269,13 @@ async function creerCheminAffinage(quoi) {
           note: `${e.note ? e.note + " · " : ""}Sans les ${e.noeuds.length - noeuds.length} nœud(s) communs à ${noms.join(" et ")}. Seuil du chemin à recalibrer.`,
           definition: {...(e.definition || {}), ...def, role: "affine", origine: e.id}});
         if (!ok) { echecs.push(e.nom); continue; }   // copie non créée : l'original reste affiché
-        await masquer(e); n++;
+        montrer(G.etiquettes[G.etiquettes.length - 1]?.id); await masquer(e); n++;
       }
       msg.push(`${n} chemin(s) affiné(s), originaux masqués (gardés)`);
       if (absorbes.length) msg.push(`entièrement communs, masqués : ${absorbes.join(", ")}`);
       if (echecs.length) msg.push(`ÉCHEC (originaux laissés) : ${echecs.join(", ")}`);
     }
-  } finally { EXTRACTION_EN_COURS = false; }
+  } finally { EXTRACTION_EN_COURS = false; if (CH.selR) poserSelR(CH.selR); }
   ENR.msg = "Extraction : " + msg.map(esc).join(" · ") + ". Pense à recalibrer les nouveaux chemins (« calibrer les cochés »).";
   setTimeout(() => { if (ENR.msg.startsWith("Extraction")) { ENR.msg = ""; dessinerEnregistrements(); } }, 60000);
   if (typeof dessinerChemins === "function") dessinerChemins();
@@ -281,9 +286,11 @@ async function annulerExtraction() {
   if (!confirm(`Supprimer les ${prod.length} chemin(s) créés par l'extraction sur ces deux enregistrements et réafficher leurs originaux ?`)) return;
   const origines = new Set(prod.map(e => e.definition?.origine).filter(Boolean));
   for (const e of prod) await chOp("supprimer", e.id);
-  for (const id of origines) if (G.etiquettes.some(x => x.id === id)) await chOp("visible", id, {visible: true});
-  // chemins entièrement communs masqués par l'extraction : on ne sait pas lesquels exactement → message
-  ENR.msg = `Extraction annulée : ${prod.length} chemin(s) supprimé(s), ${origines.size} original(aux) réaffiché(s). Les chemins « entièrement communs » masqués sont à recocher à la main.`;
+  const cle = "extraction:" + C2.recs.map(r => r.meta.id).join("+");
+  const aRendre = G.etiquettes.filter(x => origines.has(x.id) || x.archive === cle).map(x => x.id);
+  for (const id of aRendre) { await chOp("visible", id, {visible: true, archive: false}); if (CH.selR && !CH.selR.includes(id)) CH.selR.push(id); }
+  if (CH.selR) poserSelR(CH.selR.filter(id => G.etiquettes.some(x => x.id === id)));
+  ENR.msg = `Extraction annulée : ${prod.length} chemin(s) supprimé(s), ${aRendre.length} chemin(s) d'origine désarchivé(s) et recoché(s).`;
   if (typeof dessinerChemins === "function") dessinerChemins();
   dessinerGraphe(); dessinerEnregistrements();
 }
@@ -376,7 +383,7 @@ document.addEventListener("click", async e => {
   if (t.id === "enr-fin") {
     const nom = prompt("Nom de l'enregistrement (ex. « horreur graduelle ») :", ""); if (nom === null) return;
     const note = prompt("Note (facultatif) : ce que tu as fait, ce que tu cherchais", "") || "";
-    const chemins = (G.etiquettes || []).filter(x => x.chemin && x.visible !== false).map(x => x.id);
+    const chemins = (G.etiquettes || []).filter(x => x.chemin && estSuivi(x)).map(x => x.id);
     const r = await act("enregistrement", {quoi: "fin", nom, note, chemins});
     if (r) { ENR.actif = null; alert(`Enregistré : « ${r.enregistrement.nom} », ${r.enregistrement.requetes.length} requête(s). À relire dans l'onglet Rapport.`); }
     return majEnregistrements();
@@ -394,7 +401,7 @@ document.addEventListener("click", async e => {
   if (t.id === "enr-aff-commun") return creerCheminAffinage("commun");
   if (t.id === "enr-aff-affiner") return creerCheminAffinage("affiner");
   if (t.id === "enr-aff-csv") {
-    const L = affinageDe((G.etiquettes || []).filter(x => x.chemin && x.visible !== false), ENR.comp);
+    const L = affinageDe((G.etiquettes || []).filter(x => x.chemin && estSuivi(x)), ENR.comp);
     const csv = "couche,neurone,chemins,actif_A,actif_B,classe\n" + L.map(x => [x.nd.couche, x.nd.neurone, '"' + x.chemins.map(e => e.nom).join(" | ").replace(/"/g, "'") + '"', x.a.f == null ? "" : x.a.f.toFixed(3), x.b.f == null ? "" : x.b.f.toFixed(3), x.classe].join(",")).join("\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"})); a.download = "affinage-" + ENR.comparer.join("-") + ".csv"; a.click(); return;
   }
@@ -409,6 +416,7 @@ document.addEventListener("click", async e => {
   }
   if (t.id === "enr-chemins" && ENR.relu) {
     const ids = ENR.relu.meta.chemins || [];
+    if (enRapport()) { poserSelR(G.etiquettes.filter(x => x.chemin && ids.includes(x.id)).map(x => x.id)); return dessinerEnregistrements(); }
     await poserEtiquettes(G.etiquettes.map(x => x.chemin && ids.includes(x.id) ? {...x, visible: true} : x));
     if (typeof dessinerChemins === "function") dessinerChemins();
     return dessinerEnregistrements();

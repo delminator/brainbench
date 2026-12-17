@@ -81,7 +81,21 @@ function chSauver() {
     try { localStorage.setItem("chemins-" + k, JSON.stringify(v)); } catch { /* quota : on garde en mémoire */ }
 }
 function chemins() { return (typeof G !== "undefined" ? G.etiquettes : []).filter(e => e.chemin); }
-function cheminsVus() { return chemins().filter(e => e.visible !== false); }
+/* Sélection : en Surveillance/Composition, la case est enregistrée sur le serveur (elle décide aussi des neurones épinglés au
+   lancement d'un essai). Dans le Rapport, une sélection LOCALE (ce navigateur) permet de relire et comparer sans rien changer. */
+CH.selR = (() => { try { const v = JSON.parse(localStorage.getItem("chemins-sel-rapport") || "null"); return Array.isArray(v) ? v : null; } catch { return null; } })();
+function enRapport() { return typeof C !== "undefined" && C.vue === "rapport"; }
+function estArchive(e) { return !!(e.archive || e.remplace_par); }
+function estSuivi(e) { return enRapport() && CH.selR ? CH.selR.includes(e.id) : e.visible !== false; }
+function poserSelR(ids) {
+  CH.selR = ids; if (ids) localStorage.setItem("chemins-sel-rapport", JSON.stringify(ids)); else localStorage.removeItem("chemins-sel-rapport");
+  dessinerChemins(); if (typeof dessinerGraphe === "function") dessinerGraphe(); if (typeof dessinerEnregistrements === "function") dessinerEnregistrements();
+}
+function basculerSelR(id, on) {
+  const base = CH.selR || chemins().filter(x => x.visible !== false).map(x => x.id);
+  poserSelR(on ? [...new Set([...base, id])] : base.filter(x => x !== id));
+}
+function cheminsVus() { return chemins().filter(estSuivi); }
 function zoneObs(e) { return G.etiquettes.find(z => z.id === "obs-" + e.id); }
 
 /* Couleur mélangée des nœuds partagés entre chemins affichés */
@@ -327,18 +341,24 @@ function dessinerChemins() {
   poser("i-chemins", tous.length ? `${vus.length}/${tous.length} affiché(s)` : "");
   if (!tous.length) return poser(boite, `<p class="muted petit">Aucun chemin enregistré. Onglet Composition : « 🔍 chercher les chemins », puis « enregistrer ».</p>`);
   const niv = e => { const n = cheminActif(e); return n == null ? "—" : (n >= 0 ? "+" : "") + n.toFixed(2); };
-  let h = `<div class="ch-liste">${tous.map(e => { const n = cheminActif(e), on = e.visible !== false && n != null && n > (e.seuil ?? 1);
-    return `<div class="ch-ch ${e.visible !== false ? "vu" : ""} ${on ? "allume" : ""}" style="--c:${esc(e.couleur)}">
-      <input type="checkbox" data-chf="${esc(e.id)}" ${e.visible !== false ? "checked" : ""} title="Afficher dans le graphe et suivre en direct">
+  const ligne = e => { const n = cheminActif(e), on = estSuivi(e) && n != null && n > (e.seuil ?? 1);
+    return `<div class="ch-ch ${estSuivi(e) ? "vu" : ""} ${on ? "allume" : ""}" style="--c:${esc(e.couleur)}">
+      <input type="checkbox" data-chf="${esc(e.id)}" ${estSuivi(e) ? "checked" : ""} title="${enRapport() ? "Sélection du Rapport (locale, ne change pas la surveillance)" : "Afficher dans le graphe et suivre en direct (enregistré sur le serveur ; décide aussi des neurones épinglés au prochain essai)"}">
       <input type="color" data-chcoul="${esc(e.id)}" value="${esc(e.couleur)}" title="Couleur">
       <span class="ch-nom" title="${esc(e.note || "")}">${esc(e.nom)}</span>
       ${(CH.statuts[e.id] || []).includes("confirmatoire") ? `<span class="ch-statut conf" title="Défini sur des données confirmatoires (session gelée + préenregistrée) : ne pas le « retrouver » dans ces mêmes données">conf.</span>` : `<span class="ch-statut" title="Défini sur des données exploratoires">expl.</span>`}
       ${e.a_labelliser ? `<button class="mini ch-alab" data-chlabel="${esc(e.id)}" title="Chemin extrait (commun à plusieurs enregistrements), pas encore nommé : cliquer pour lui donner un label">à labelliser</button>` : ""}
-      ${e.remplace ? `<span class="ch-statut" title="Nouvelle version de ${esc(e.remplace)}">v</span>` : ""}${e.remplace_par ? `<span class="muted petit" title="Remplacé par ${esc(e.remplace_par)}">→ ${esc(e.remplace_par)}</span>` : ""}
-      <span class="muted petit">${e.noeuds.length} n · ${(e.liens || []).length} l${e.visible !== false ? ` · <b class="${on ? "ok" : ""}">${niv(e)}</b>` : ""}</span>
+      ${e.remplace ? `<span class="ch-badge-v" title="Version calibrée de ${esc(e.remplace)} : c'est elle qu'il faut cocher pour comparer">calibré</span>` : ""}${e.remplace_par ? `<span class="muted petit" title="Remplacé par ${esc(e.remplace_par)}">original → ${esc(e.remplace_par)}</span>` : e.archive ? `<span class="muted petit">absorbé par une extraction</span>` : ""}
+      <span class="muted petit">${e.noeuds.length} n · ${(e.liens || []).length} l${estSuivi(e) ? ` · <b class="${on ? "ok" : ""}">${niv(e)}</b>` : ""}</span>
       <button class="mini" data-chseul2="${esc(e.id)}" title="N'afficher que lui">seul</button>
       <button class="mini" data-chsuppr="${esc(e.id)}" title="Supprimer">✕</button></div>
-      ${e.visible !== false ? `<div class="ch-spark">${svgCourbes([{couleur: e.couleur, v: courbeEtiquette(e), nom: e.nom}], 300, 34, e.seuil ?? 1)}</div>` : ""}`; }).join("")}</div>
+      ${estSuivi(e) ? `<div class="ch-spark">${svgCourbes([{couleur: e.couleur, v: courbeEtiquette(e), nom: e.nom}], 300, 34, e.seuil ?? 1)}</div>` : ""}`; };
+  const actifs = tous.filter(e => !estArchive(e)), archives = tous.filter(estArchive);
+  let h = (enRapport() ? `<div class="ch-selr">Sélection <b>propre au Rapport</b> (ce navigateur) : cocher ici ne change ni la surveillance ni les neurones épinglés.
+      ${CH.selR ? `<button class="mini" data-chselr="0" title="Revenir aux chemins cochés en Surveillance">↺ reprendre la sélection de la surveillance</button>` : `<span class="muted">(pour l'instant : celle de la surveillance)</span>`}</div>` : "")
+    + `<div class="ch-liste">${actifs.map(ligne).join("")}</div>`
+    + (archives.length ? `<details class="ch-archives"><summary>${archives.length} chemin(s) archivé(s) : originaux remplacés par une version calibrée, ou absorbés par une extraction</summary>
+      <div class="ch-liste">${archives.map(ligne).join("")}</div></details>` : "") + `
     <div class="inst-l petit"><button class="mini" data-chtous="0">tout masquer</button>
       <button class="mini" data-chcaltous="1" title="Calibre mot à mot TOUS les chemins cochés sur les requêtes marquées « témoin » (relecture d'un enregistrement), et applique">calibrer les cochés</button><span class="muted">coché = affiché dans le graphe et suivi en direct</span></div>
     <label class="petit"><input type="checkbox" id="ch-trajet" ${CH.trajet ? "checked" : ""}> trajet en pointillé fin (nœuds reliés dans l'ordre des couches : repère visuel, <b>pas</b> des liens mesurés)</label>
@@ -411,6 +431,9 @@ document.addEventListener("click", async e => {
   if (t.id === "ch-selcom") { for (const k of noeudsPartages().keys()) G.selection.add(k); dessinerGraphe(); return dessinerChemins(); }
   if (t.id === "ch-vidersel") { G.selection.clear(); dessinerGraphe(); return dessinerChemins(); }
   if (t.id === "ch-creer") return cheminDepuisSelection();
+  if (t.dataset.chselr) return poserSelR(null);
+  if (t.dataset.chtous && enRapport()) return poserSelR([]);
+  if (t.dataset.chseul2 && enRapport()) { const v = cheminsVus(); return poserSelR(v.length === 1 && v[0].id === t.dataset.chseul2 ? chemins().filter(x => x.visible !== false).map(x => x.id) : [t.dataset.chseul2]); }
   if (t.dataset.chtous) { const r = await chOp("tout_masquer", null); if (r?.ancien) await poserEtiquettes(G.etiquettes.map(x => x.chemin ? {...x, visible: false} : x)); return dessinerChemins(); }
   if (t.dataset.chcaltous) return calibrerTous();
   if (t.dataset.chlabel) {
@@ -446,6 +469,7 @@ document.addEventListener("change", async e => {
   const t = e.target; if (!t.closest?.("#c-chemins")) return;
   if (t.id === "ch-trajet") { CH.trajet = t.checked; localStorage.setItem("chemins-trajet", t.checked ? "1" : "0"); dessinerGraphe(); }
   if (t.id === "ch-session") { CH.session = t.value; localStorage.setItem("chemins-session", t.value); CH.srv = {}; CH.srvLu = 0; await chLireHisto(); }
+  if (t.dataset.chf && enRapport()) { basculerSelR(t.dataset.chf, t.checked); if (t.checked) deplierCouchesChemins(); return; }
   if (t.dataset.chf) {
     const r = await chOp("visible", t.dataset.chf, {visible: t.checked});
     if (r?.ancien) await poserEtiquettes(G.etiquettes.map(x => x.id === t.dataset.chf || x.id === "obs-" + t.dataset.chf ? {...x, visible: t.checked} : x));

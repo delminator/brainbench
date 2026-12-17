@@ -3976,7 +3976,15 @@ def etiquette_op(corps):
             nouvelle = actuelles + [e]
         elif op == "visible":
             vis = corps.get("visible") is not False
-            nouvelle = [dict(x, visible=vis) if x["id"] in (ident, "obs-" + ident) else x for x in actuelles]
+            arch = corps.get("archive", None)   # chaîne = archiver (clé d'extraction), False = désarchiver, absent = inchangé
+            def poser(x):
+                y = dict(x, visible=vis)
+                if isinstance(arch, str) and arch:
+                    y["archive"] = arch[:120]
+                elif arch is False:
+                    y.pop("archive", None)
+                return y
+            nouvelle = [poser(x) if x["id"] in (ident, "obs-" + ident) else x for x in actuelles]
         elif op == "seul":
             nouvelle = [dict(x, visible=(x["id"] == ident)) if x.get("chemin") else x for x in actuelles]
         elif op == "tout_masquer":
@@ -4928,6 +4936,7 @@ def poser_etiquettes(liste):
         propre.append({"id": ident, "nom": nom, "couleur": couleur, "noeuds": noeuds, "sonde": sonde,
                        "note": str(e.get("note") or "")[:500], "visible": e.get("visible", True) is not False,
                        **({"a_labelliser": True} if e.get("a_labelliser") else {}),
+                       **({"archive": str(e["archive"])[:120]} if isinstance(e.get("archive"), str) and e["archive"] else {}),
                        "chemin": bool(e.get("chemin")), "seuil": float(e["seuil"]) if isinstance(e.get("seuil"), (int, float)) else 1.0,
                        "definition": definition_chemin(e.get("definition")), "liens": liens_chemin(e.get("liens")),
                        **{k: str(e[k]) for k in ("remplace_par", "remplace") if ID_SUR.match(str(e.get(k) or ""))},

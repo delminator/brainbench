@@ -109,10 +109,16 @@ des chemins (avec empreinte) : la relecture reste reproductible même si un chem
 
 ## 6. Panneau « Chemins enregistrés »
 
-Commun à la Surveillance, au Rapport et à la Composition. Dans le Rapport, il n'apparaît qu'une fois une relecture ouverte
-(« ▶ relire »). Les cases sont enregistrées sur le serveur : elles persistent et valent pour tous les onglets ; « décoché »
-et « masqué » sont le même état. Un chemin calibré existe en deux versions de même nom : l'original et la version
-calibrée (badge v, suffixe `-v2`) — c'est la seconde qu'il faut cocher pour comparer.
+Commun à la Surveillance, au Rapport et à la Composition.
+
+- **En Surveillance et en Composition**, la case est enregistrée sur le serveur : elle vaut pour tous et décide aussi
+  des neurones épinglés au lancement du prochain essai (chemins cochés d'abord, 256 au plus).
+- **Dans le Rapport**, la sélection est **locale** (ce navigateur) : cocher, « seul » ou « tout masquer » ne change ni la
+  surveillance ni les épingles. Le panneau est visible dès l'ouverture du Rapport, sans relecture. « ↺ reprendre la
+  sélection de la surveillance » revient aux chemins cochés côté serveur.
+- **Archivés** : les originaux remplacés par une version calibrée (badge « calibré » sur la nouvelle) et les chemins
+  absorbés par une extraction sont rangés dans un repli « archivés », en bas de la liste. « ↶ annuler l'extraction »
+  restaure exactement ceux de cette extraction.
 
 - Case = suivre ce chemin (affiché, courbe sous son nom) ; `seul` ; ✕ supprimer ; couleur.
 - **Nœuds communs** à au moins deux chemins cochés : en **jaune** ; sélection → **+ chemin à partir de la sélection**.

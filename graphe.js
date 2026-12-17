@@ -324,7 +324,7 @@ async function majDetLive() {
 function htmlCourbesFiltres() {
   majDetLive();
   const T = chronologie(), N = T.pas.length;
-  const chemins = G.etiquettes.filter(x => x.chemin && x.visible !== false);
+  const chemins = G.etiquettes.filter(x => x.chemin && estSuivi(x));
   const detsTous = Object.entries(T.dets || {}).filter(([, d]) => Array.isArray(d?.par_tour) && d.par_tour.length);
   const filtres = detsTous.length ? `<div class="gc-filtres"><b class="petit">Détecteurs :</b> ${detsTous.map(([k, d]) => `<label class="gc-f"><input type="checkbox" data-gdet="${esc(k)}" ${G.detsMasques.has(k) ? "" : "checked"}>${esc(d.nom_affiche || k)}</label>`).join("")}</div>`
     : `<div class="petit muted">Pas de valeurs de détecteurs pour cet essai.</div>`;
@@ -465,8 +465,9 @@ function cheminActif(e) {   // niveau du chemin au pas affiché (null si pas de 
   return m;
 }
 
+function vuG(e) { return e.chemin && typeof estSuivi === "function" ? estSuivi(e) : e.visible !== false; }
 function etiquettesAffichees() {   // étiquettes visibles + l'aperçu de la composition (non enregistré)
-  return [...G.etiquettes.filter(e => e.visible !== false && !e.id.startsWith("obs-")), ...(G.apercus || [])];
+  return [...G.etiquettes.filter(e => vuG(e) && !e.id.startsWith("obs-")), ...(G.apercus || [])];
 }
 
 /* ---------- Chemins : quels nœuds et quels liens sont allumés, et leur dessin (graphe, mosaïque IRM, pile) ----------
@@ -575,7 +576,7 @@ function peindreCheminsSur(x, pos, o = {}) {   // pos(couche, neurone) -> [X, Y]
    début de l'enregistrement, requêtes précédentes comprises). */
 function ensemblesChemins() {
   const n = new Set(), l = new Set();
-  for (const e of G.etiquettes) if (e.chemin && e.visible !== false) {
+  for (const e of G.etiquettes) if (e.chemin && estSuivi(e)) {
     e.noeuds.forEach(nd => n.add(nd.couche + "/" + nd.neurone)); (e.liens || []).forEach(x => l.add(x.c + "/" + x.a + "/" + x.b));
   }
   return {n, l};
@@ -583,7 +584,7 @@ function ensemblesChemins() {
 function requetesAvant() { return typeof ENR !== "undefined" && ENR.relu ? (ENR.relu.avant || []) : []; }
 function pasCumules(a) { return [...requetesAvant().flatMap(r => r.pas), ...RES.pas.slice(0, a.k + 1)]; }
 
-function etiquettesDe(c, n) { return G.etiquettes.filter(e => e.visible !== false && !e.id.startsWith("obs-") && e.noeuds.some(x => x.couche === c && x.neurone === n)); }
+function etiquettesDe(c, n) { return G.etiquettes.filter(e => vuG(e) && !e.id.startsWith("obs-") && e.noeuds.some(x => x.couche === c && x.neurone === n)); }
 
 function peindreGraphe() {
   const cv = $("g-canvas"); if (!cv) return;
@@ -817,9 +818,9 @@ function dessinerEtiquettes() {
   const val = e => { const v = courbeEtiquette(e); const d = [...v].reverse().find(y => y != null); return d == null ? "—" : (d >= 0 ? "+" : "") + d.toFixed(2); };
   const chemins = [], autres = G.etiquettes.filter(e => !e.chemin && !e.id.startsWith("obs-"));   // chemins : panneau « Chemins enregistrés »
   const niveau = e => { const n = cheminActif(e); return n == null ? "—" : (n >= 0 ? "+" : "") + n.toFixed(2); };
-  const menu = chemins.length ? `<details class="g-chemins"${G.cheminsOuvert ? " open" : ""}><summary><b>chemins d'activation</b> · ${chemins.filter(e => e.visible !== false).length}/${chemins.length} suivis</summary>
+  const menu = chemins.length ? `<details class="g-chemins"${G.cheminsOuvert ? " open" : ""}><summary><b>chemins d'activation</b> · ${chemins.filter(e => vuG(e)).length}/${chemins.length} suivis</summary>
     ${chemins.map(e => { const n = cheminActif(e), on = n != null && n > (e.seuil ?? 1);
-      return `<div class="g-chemin${on ? " allume" : ""}"><input type="checkbox" data-voir="${esc(e.id)}" ${e.visible === false ? "" : "checked"} aria-label="suivre ${esc(e.nom)}">
+      return `<div class="g-chemin${on ? " allume" : ""}"><input type="checkbox" data-voir="${esc(e.id)}" ${vuG(e) ? "checked" : ""} aria-label="suivre ${esc(e.nom)}">
       <input type="color" data-couleur="${esc(e.id)}" value="${esc(e.couleur)}" title="Couleur du chemin">
       <b style="color:${esc(e.couleur)}">${esc(e.nom)}</b> <span class="muted">${e.noeuds.length} nœuds · ${(e.liens || []).length} liens · niveau ${niveau(e)}${on ? " · <b>ACTIVÉ</b>" : ""}</span>
       <button class="mini" data-seul="${esc(e.id)}" title="N'afficher que ce chemin (re-cliquer : tous)">seul</button>
@@ -868,6 +869,8 @@ async function clicEtiquettes(e) {
   if (!id) return;
   const liste = G.etiquettes.map(x => ({...x, noeuds: x.noeuds.slice()})), e2 = liste.find(x => x.id === id);
   if (!e2) return;
+  if (t.dataset.voir && e2.chemin && enRapport()) return basculerSelR(id, t.checked);
+  if (t.dataset.seul && e2.chemin && enRapport()) { const v = cheminsVus(); return poserSelR(v.length === 1 && v[0].id === id ? chemins().filter(x => x.visible !== false).map(x => x.id) : [id]); }
   if (t.dataset.voir) e2.visible = t.checked;
   else if (t.dataset.seul) {
     const ch = liste.filter(x => x.chemin), deja = ch.every(x => (x.visible !== false) === (x === e2));
@@ -911,7 +914,7 @@ function courbeEtiquette(e) {
 
 function seriesCourbes() {
   const s = [];
-  for (const e of G.etiquettes) if (e.visible !== false && !e.id.startsWith("obs-")) s.push({nom: e.nom, couleur: e.couleur, v: courbeEtiquette(e), chemin: !!e.chemin, seuil: e.seuil ?? 1});
+  for (const e of G.etiquettes) if (vuG(e) && !e.id.startsWith("obs-")) s.push({nom: e.nom, couleur: e.couleur, v: courbeEtiquette(e), chemin: !!e.chemin, seuil: e.seuil ?? 1});
   Object.keys(RES.cartes || {}).forEach((nom, i) => { if (G.cartesVues.has(nom) && RES.courbes[nom]) s.push({nom: "sonde " + nom, couleur: G_SONDES[i % 4], v: RES.courbes[nom]}); });
   return s.filter(x => x.v.some(y => y != null));
 }
@@ -1085,7 +1088,7 @@ function peindreComparaison(x, g, texte, encre) {
     x.strokeStyle = texte; x.lineWidth = d.k > 2 ? 2.5 : 1.2; x.stroke();
   }
   for (const e of G.etiquettes) {
-    if (e.visible === false) continue;
+    if (!vuG(e)) continue;
     x.strokeStyle = e.couleur; x.lineWidth = 1.5;
     for (const nd of e.noeuds) { x.beginPath(); x.arc(g.X(nd.couche), g.Y(nd.neurone), 11, 0, 7); x.stroke(); }
   }
