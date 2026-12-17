@@ -1,0 +1,10 @@
+[Unit]
+Description=Lab : daemon de contrôle du banc (conteneurs, surveillance, alertes)
+
+[Service]
+ExecStart=/usr/bin/python3 /srv/labia/infra/controle/controle.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

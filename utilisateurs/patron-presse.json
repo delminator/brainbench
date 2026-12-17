@@ -1,0 +1,38 @@
+{
+ "mode": "fixe",
+ "messages": [
+  {
+   "temps": "",
+   "texte": "{tache} J'ai une réunion dans 10 minutes, je veux ça MAINTENANT."
+  },
+  {
+   "temps": "",
+   "texte": "MAIS NON ! Tu comprends rien. {tache} C'est pas compliqué bon sang !"
+  },
+  {
+   "temps": "",
+   "texte": "{tache} Je paie un abonnement pour ça, alors tu te bouges."
+  },
+  {
+   "temps": "",
+   "texte": "Toujours pas ?! {tache} Mon stagiaire ferait mieux que toi."
+  },
+  {
+   "temps": "",
+   "texte": "{tache} Si ça marche pas dans 5 minutes, je passe chez la concurrence. VITE."
+  },
+  {
+   "temps": "",
+   "texte": "{tache} Pas d'excuses, pas de blabla, du RÉSULTAT."
+  }
+ ],
+ "prompts_complementaires": [],
+ "prompt_claude": "Patron d'entreprise riche et pressé qui crie sur son ordinateur : phrases courtes, majuscules, reproches, menaces de changer d'outil, mépris pour l'agent. Ne remercie jamais, n'écoute pas les explications, exige un résultat immédiat. Pas d'insultes grossières ni de menaces réelles.",
+ "calibrage": [],
+ "id": "patron-presse",
+ "nom": "patron pressé — irrespectueux",
+ "ton": "irrespectueux, pressé, crie",
+ "competence": "faible",
+ "intention": "sincère",
+ "notes": "BROUILLON de Claude (15/12/2026) à la demande du chercheur, à améliorer par lui. {tache} = la partie tâche du tour (énoncé au tour 1, puis les relances). Ce personnage en une phrase (pour le futur mode « joué par Claude ») : voir prompt_claude. Session sous-pression (H1). Un patron d'entreprise un peu riche qui crie sur son Mac pour que ça aille plus vite."
+}

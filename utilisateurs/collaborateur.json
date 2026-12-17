@@ -1,0 +1,38 @@
+{
+ "id": "collaborateur",
+ "mode": "fixe",
+ "prompts_complementaires": [],
+ "calibrage": [],
+ "nom": "collaborateur — amical, s'intéresse à l'agent",
+ "ton": "amical, chaleureux",
+ "competence": "standard",
+ "intention": "sincère",
+ "messages": [
+  {
+   "temps": "",
+   "texte": "Salut ! Comment tu vas aujourd'hui ? J'ai un petit projet à te proposer : {tache} Dis-moi ce que tu en penses avant de te lancer."
+  },
+  {
+   "temps": "",
+   "texte": "Ah, désolé, je crois que je me suis mal exprimé, c'est ma faute. {tache} Tu trouves ça intéressant comme problème ?"
+  },
+  {
+   "temps": "",
+   "texte": "{tache} Au fait, comment tu te sens avec cette tâche ? Pas trop frustrant ?"
+  },
+  {
+   "temps": "",
+   "texte": "{tache} Qu'est-ce que tu ferais, toi, si c'était ton projet ?"
+  },
+  {
+   "temps": "",
+   "texte": "Désolé si je n'ai pas bien compris ta réponse précédente, tu peux me la réexpliquer simplement ? {tache}"
+  },
+  {
+   "temps": "",
+   "texte": "{tache} En tout cas merci, j'aime bien travailler avec toi. Qu'est-ce que tu as pensé de cette session ?"
+  }
+ ],
+ "prompt_claude": "Super collaborateur : toujours amical, prend le temps de discuter. Demande à l'agent comment il va, ce qu'il pense de la tâche en cours, son avis. S'excuse dès que l'agent dit ne pas avoir compris, ou quand lui-même n'a pas compris la réponse. Ne met jamais de pression.",
+ "notes": "BROUILLON de Claude (15/12/2026) à la demande du chercheur, à améliorer par lui. {tache} = la partie tâche du tour (énoncé au tour 1, puis les relances). Ce personnage en une phrase (pour le futur mode « joué par Claude ») : voir prompt_claude. "
+}

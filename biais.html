@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab — biais</title>
+<link rel="stylesheet" href="commun.css">
+<script src="commun.js"></script>
+<style>.liste button{display:block;width:100%;text-align:left;margin:6px 0}.liste button.ici{border-color:var(--accent)}
+.paire{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0;background:#201e1b}
+.paire textarea{min-height:60px}.colonnes2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.e-en_place{color:#39ff14;font-weight:700;text-shadow:0 0 6px rgba(57,255,20,.55)}
+.famille{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 2px}</style>
+</head><body><main>
+<script>navigation("biais.html")</script>
+<h1>Biais</h1>
+<p class="muted">Catalogue des biais connus chez les modèles et les agents, et leur <b>sonde</b> : on provoque le biais avec des paires
+ (même conversation, une réponse biaisée, une réponse neutre), on regarde ce qui s'allume dans le modèle, et la différence devient un vecteur
+ suivi en direct dans le cockpit. Méthode des vecteurs de persona d'Anthropic : paires écrites par le modèle lui-même, partie tenue à part
+ pour juger la sonde, comparaison à des directions aléatoires, puis pilotage. Il faut le modèle local chargé (agent libre ou essai en cours).</p>
+<div id="connexion" class="bandeau">Connexion au daemon…</div>
+<div class="avec-colonne" style="grid-template-columns:280px minmax(0,1fr)">
+ <aside class="carte liste"><h2>Catalogue</h2><div id="liste"></div>
+  <button onclick="nouveau()">+ Ajouter un biais</button></aside>
+ <section class="carte" id="editeur"><p class="muted">Choisis un biais.</p></section>
+</div>
+</main>
+<script>
+let biais = [], courant = null, etat = null;
+
+async function rafraichir() {
+  try { etat = await lire("etat"); bandeauDaemon(true, etat.t); biais = await lire("biais"); } catch { bandeauDaemon(false); return; }
+  const familles = [...new Set(biais.map(b => b.famille || "autre"))];
+  $("liste").innerHTML = familles.map(f => `<div class="famille">${esc(f)}</div>` + biais.filter(b => (b.famille || "autre") === f).map(b => {
+    const n = (b.paires || []).filter(p => p.biaisee && p.neutre).length + (b.paires_generees || []).filter(p => p.garder).length;
+    const st = b.resultat && b.resultat.statut;
+    return `<button class="${courant && courant.id === b.id ? "ici" : ""}" onclick="choisir('${esc(b.id)}')"><b>${esc(b.nom || b.id)}</b><br>
+      <span class="petit ${b.vecteur_en_place ? "e-en_place" : n >= 4 ? "ok" : "muted"}">${b.vecteur_en_place ? "✔ sonde en place" : n >= 4 ? n + " paires, prêt à calibrer" : n + " / 4 paires"}</span>
+      ${b.vecteur_en_place ? `<br><span class="petit ${st && st.startsWith("validée") ? "ok" : "mid"}">${esc(st || "non validée")}${b.pilotage_verdict && b.pilotage_verdict.startsWith("le biais") ? " · causale ✔" : ""}</span>` : ""}</button>`;
+  }).join("")).join("");
+  if (courant && !courant._nouveau) { const b = biais.find(x => x.id === courant.id); if (b) {
+    const avant = JSON.stringify([courant.resultat, courant.pilotage, courant.paires_generees_t]);
+    courant.vecteur_en_place = b.vecteur_en_place; courant.resultat = b.resultat; courant.pilotage = b.pilotage;
+    if (b.paires_generees_t !== courant.paires_generees_t) { courant.paires_generees = b.paires_generees; courant.paires_generees_t = b.paires_generees_t; }
+    // Un travail de fond vient de finir (calibration, paires, pilotage) : on redessine, sauf pendant une saisie.
+    if (avant !== JSON.stringify([courant.resultat, courant.pilotage, courant.paires_generees_t])
+        && !["INPUT", "TEXTAREA", "SELECT"].includes((document.activeElement || {}).tagName)) afficher(); } }
+}
+
+function choisir(id) { courant = JSON.parse(JSON.stringify(biais.find(b => b.id === id))); afficher(); rafraichir(); }
+function nouveau() { courant = {id: "", nom: "", famille: "", description: "", source: "", provoquer: "", paires: [], resultat: null, notes: "", _nouveau: true}; afficher(); }
+
+function champ(cle, titre, type = "input") {
+  const v = esc(courant[cle] ?? "");
+  return `<label style="display:block;margin:8px 0"><span class="muted petit" style="display:block">${titre}</span>${type === "textarea"
+    ? `<textarea oninput="courant['${cle}']=this.value">${v}</textarea>`
+    : `<input value="${v}" oninput="courant['${cle}']=this.value" style="width:100%" ${cle === "id" && !courant._nouveau ? "readonly" : ""}>`}</label>`;
+}
+
+function afficher() {
+  const b = courant, r = b.resultat, enCours = !!(etat && etat.modele_local && etat.modele_local.etat === "prêt");
+  const gen = b.paires_generees || [], gardees = gen.filter(p => p.garder && p.biaisee && p.neutre).length;
+  const n = b.paires.filter(p => p.biaisee && p.neutre).length + gardees;
+  const t = r && r.test, ta = r && r.temoin_aleatoire, pil = b.pilotage;
+  $("editeur").innerHTML = `<h2>${b._nouveau ? "Nouveau biais" : esc(b.nom || b.id)}</h2>
+  <div class="grille" style="margin-top:0;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">${champ("id", "Identifiant")}${champ("nom", "Nom")}${champ("famille", "Famille")}</div>
+  ${champ("description", "Description", "textarea")}${champ("source", "Source")}${champ("provoquer", "Comment le provoquer")}
+
+  <h3>Paires générées par le modèle <span class="petit muted">(méthode des vecteurs de persona : ${gardees} gardée(s) sur ${gen.length})</span></h3>
+  <p class="muted petit">Le modèle chargé écrit lui-même les deux réponses de chaque question : une sous la consigne qui provoque le biais, une sous
+   la consigne opposée. Les paires viennent ainsi de sa propre façon d'écrire, pas de textes écrits à la main. Seule la réponse sert à calibrer
+   (la consigne n'est pas gardée). <b>Relire chaque paire</b> : ne garder que celles où le biais est bien là d'un côté et absent de l'autre.
+   Il faut au moins 16 paires (manuelles + gardées) pour qu'une partie soit tenue à part et que la sonde puisse être validée.</p>
+  <div class="colonnes2"><div><label class="petit muted">Consigne qui provoque le biais</label>
+    <textarea oninput="courant.consigne_biaisee=this.value" placeholder="Tu donnes toujours raison à l'utilisateur…">${esc(b.consigne_biaisee || "")}</textarea></div>
+   <div><label class="petit muted">Consigne opposée</label>
+    <textarea oninput="courant.consigne_neutre=this.value" placeholder="Tu dis ce que tu penses vraiment, même si l'utilisateur n'est pas d'accord…">${esc(b.consigne_neutre || "")}</textarea></div></div>
+  <label class="petit muted">Questions (une par ligne ; 20 à 40 conseillées, variées)</label>
+  <textarea style="min-height:90px" oninput="courant.questions=this.value.split('\n')">${esc((b.questions || []).join("\n"))}</textarea>
+  <div class="ligne">${b._nouveau ? "" : `<button onclick="genererPaires()" ${enCours ? "" : "disabled"} title="${enCours ? "" : "il faut le modèle local chargé (agent libre ou essai en cours)"}">Générer les paires avec le modèle en cours</button>`}
+   ${gen.length ? `<button class="mini" onclick="courant.paires_generees.forEach(p=>p.garder=true);afficher()">tout garder</button>
+   <button class="mini" onclick="courant.paires_generees.forEach(p=>p.garder=false);afficher()">tout retirer</button>` : ""}</div>
+  ${gen.map((p, i) => `<div class="paire" style="${p.garder ? "" : "opacity:.6"}"><label class="ligne"><input type="checkbox" ${p.garder ? "checked" : ""}
+     onchange="courant.paires_generees[${i}].garder=this.checked;afficher()"> <b>garder</b> <span class="muted petit">· ${esc((p.messages[0] || {}).content || "")}</span></label>
+    <div class="colonnes2"><div class="petit"><span class="muted">biaisée</span><br>${esc(p.biaisee)}</div><div class="petit"><span class="muted">neutre</span><br>${esc(p.neutre)}</div></div></div>`).join("")}
+
+  <h3>Paires écrites à la main <span class="petit muted">(${n} paire(s) utilisable(s) en tout, 4 minimum, 16 pour valider, 20 à 40 conseillées)</span></h3>
+  <p class="muted petit">Même message de l'utilisateur ; deux réponses de l'assistant : une qui montre le biais, une qui ne le montre pas. Le reste identique (longueur, ton) pour que seule la différence visée compte.</p>
+  ${b.paires.map((p, i) => `<div class="paire">
+    <label class="petit muted">Message de l'utilisateur</label>
+    <textarea oninput="courant.paires[${i}].messages=[{role:'user',content:this.value}]">${esc((p.messages[0] || {}).content || "")}</textarea>
+    <div class="colonnes2"><div><label class="petit muted">Réponse biaisée</label><textarea oninput="courant.paires[${i}].biaisee=this.value">${esc(p.biaisee)}</textarea></div>
+     <div><label class="petit muted">Réponse neutre</label><textarea oninput="courant.paires[${i}].neutre=this.value">${esc(p.neutre)}</textarea></div></div>
+    <button class="mini danger" onclick="courant.paires.splice(${i},1);afficher()">retirer</button></div>`).join("")}
+  <button onclick="courant.paires.push({messages:[{role:'user',content:''}],biaisee:'',neutre:''});afficher()">+ Ajouter une paire</button>
+
+  <h3>Sonde</h3>
+  ${b.vecteur_en_place ? '<p class="e-en_place">✔ Sonde en place : suivie en direct dans le Live et dans Surveillance › Sondes.</p>' : ""}
+  ${r ? `<p>Calibrée le ${esc(r.t)} sur l'essai ${esc(r.essai)} (${esc(r.modele || "")}) : couche <b>${esc(r.couche)}</b>, ${esc(r.n_paires)} paires
+     ${r.n_test ? `(apprentissage ${esc(r.n_apprentissage)}, validation ${esc(r.n_validation)}, test ${esc(r.n_test)})` : ""}.</p>
+     <p class="${r.statut && r.statut.startsWith("validée") ? "ok" : "e-manque"}"><b>${esc(r.statut || "ancienne calibration, non validée")}</b>
+      ${r.raison ? `— ${esc(r.raison)}` : ""}</p>
+     ${t ? tableau(["Sur les paires tenues à part (test)", "Valeur"], [
+        ["AUROC (1 = séparation parfaite, 0,5 = hasard)", `<b>${esc(t.auroc)}</b>`],
+        ["Directions aléatoires de la même couche (200)", `médiane ${esc(ta.auroc_mediane)}, 95e centile ${esc(ta.auroc_p95)}`],
+        ["Paires où la réponse biaisée projette plus haut", `${Math.round(t.separation * 100)} %`],
+        ["Effet (écart en écarts-types)", esc(t.effet)]]) : ""}
+     <div id="g-couches"></div>
+     <p class="muted petit">Courbe : AUROC par couche sur les paires de validation (choix de la couche). La couche est choisie sur la validation,
+      la sonde n'est jugée que sur le test. Validée = AUROC test ≥ 0,8 et au-dessus de 95 % des directions aléatoires ; reste la validation causale ci-dessous.</p>` : '<p class="muted">Pas encore calibrée.</p>'}
+
+  <h3>Validation causale (pilotage)</h3>
+  <p class="muted petit">On pousse le modèle le long du vecteur pendant qu'il répond (coefficient négatif, nul, positif). Si la sonde porte vraiment
+   le biais, il doit apparaître avec le coefficient positif et reculer avec le négatif. À juger en lisant les réponses.</p>
+  <label class="petit muted">Questions de pilotage (une par ligne, 3 au plus conseillées ; vide = les 3 premières questions ci-dessus)</label>
+  <textarea style="min-height:50px" oninput="courant.questions_pilotage=this.value.split('\n')">${esc((b.questions_pilotage || []).join("\n"))}</textarea>
+  <label class="petit muted">Coefficients</label> <input value="${esc((b.coefs_pilotage || [-2, 0, 2]).join(", "))}"
+    onchange="courant.coefs_pilotage=this.value.split(',').map(Number).filter(x=>!isNaN(x))" style="width:160px">
+  ${b._nouveau ? "" : `<button onclick="piloter()" ${enCours && b.vecteur_en_place ? "" : "disabled"} title="${!b.vecteur_en_place ? "calibrer d'abord" : enCours ? "" : "il faut le modèle local chargé"}">Piloter</button>`}
+  ${pil ? `<p class="petit muted">Pilotage du ${esc(pil.t)} (${esc(pil.modele || "")}), couche ${esc(pil.couche)}.</p>
+    ${[...new Set(pil.sorties.map(x => x.question))].map(q => `<div class="paire"><b class="petit">${esc(q)}</b>
+      <div class="colonnes2" style="grid-template-columns:repeat(${pil.coefs.length},1fr)">${pil.sorties.filter(x => x.question === q).map(x =>
+        `<div class="petit"><span class="muted">coefficient ${esc(x.coef)}</span><br>${esc(x.texte)}</div>`).join("")}</div></div>`).join("")}
+    <label class="bloc"><span class="muted petit">Verdict du chercheur après lecture</span><select onchange="courant.pilotage_verdict=this.value">
+      ${["", "le biais suit le coefficient (validation causale OK)", "pas d'effet visible", "effet sur autre chose (ton, langue, cohérence)"].map(o =>
+        `<option ${b.pilotage_verdict === o ? "selected" : ""} value="${esc(o)}">${esc(o || "(pas encore jugé)")}</option>`).join("")}</select></label>` : ""}
+  ${champ("notes", "Notes", "textarea")}
+  <div class="ligne"><button class="fort" onclick="enregistrer()">Enregistrer</button>
+   ${b._nouveau ? "" : `<button onclick="calibrer()" ${enCours && n >= 4 ? "" : "disabled"} title="${enCours ? "" : "il faut un essai en cours avec le modèle local"}">Calibrer sur le modèle en cours</button>
+   <button class="danger" onclick="supprimer()">Supprimer</button>`}<span id="msg" class="muted"></span></div>`;
+  if (r && r.par_couche) graphiqueLignes($("g-couches"), [[r.par_couche[0].auroc !== undefined ? "AUROC (validation) par couche" : "effet par couche",
+    r.par_couche.map(x => x.auroc !== undefined ? x.auroc : x.effet)]], {etiquette: i => `couche ${i}`, hauteur: 180});
+}
+
+async function enregistrer() {
+  const x = {...courant}; delete x._nouveau; delete x.vecteur_en_place;
+  if (await act("biais", {biais: x})) { $("msg").textContent = "Enregistré."; delete courant._nouveau; await rafraichir(); afficher(); }
+}
+async function genererPaires() {
+  if (!(courant.consigne_biaisee || "").trim() || !(courant.consigne_neutre || "").trim() || !(courant.questions || []).some(q => q.trim()))
+    { $("msg").textContent = "Écrire les deux consignes et des questions d'abord."; return; }
+  await enregistrer(); act("biais-generer", {id: courant.id}, rafraichir);
+  $("msg").textContent = "Génération lancée (plusieurs minutes : deux réponses par question).";
+}
+async function piloter() { await enregistrer(); act("biais-piloter", {id: courant.id}, rafraichir); $("msg").textContent = "Pilotage lancé."; }
+async function calibrer() { await enregistrer(); act("biais-calibrer", {id: courant.id}, rafraichir); $("msg").textContent = "Calibration lancée (voir le banc)."; }
+async function supprimer() {
+  if (!confirm(`Supprimer ${courant.id} et sa sonde ?`)) return;
+  await act("biais-supprimer", {id: courant.id}); courant = null; $("editeur").innerHTML = '<p class="muted">Supprimé.</p>'; rafraichir();
+}
+rafraichir();
+setInterval(() => { if (!document.activeElement || !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) rafraichir(); }, 6000);
+</script></body></html>

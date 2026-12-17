@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab — cockpit</title>
+<link rel="stylesheet" href="commun.css">
+<link rel="stylesheet" href="vendor/xterm/xterm.css">
+<link rel="stylesheet" href="cockpit.css">
+<script src="commun.js"></script>
+<script src="vendor/xterm/xterm.js"></script>
+<script src="vendor/xterm/addon-fit.js"></script>
+</head><body class="cockpit"><div class="page">
+<script>if (!new URLSearchParams(location.search).get("panneau")) navigation("cockpit.html");</script>
+
+<header id="entete">
+ <div class="bloc"><select id="sel-session" aria-label="Session" title="Changer de session"></select></div>
+ <details class="hypo" id="hypo"><summary id="hypo-resume">—</summary><div class="texte" id="hypo-texte"></div></details>
+ <span class="sep"></span>
+ <div class="bloc" id="badges"><span class="badge">banc : …</span></div>
+ <span class="sep"></span>
+ <div class="bloc"><label class="muted" for="sel-essai">Essai</label><select id="sel-essai"></select><span id="phase" class="muted"></span></div>
+ <div class="bloc" id="lot-entete"></div>
+ <div class="bloc" id="alerte-pred"></div>
+ <div class="onglets-c"><button data-vue="surveillance" title="Alt+S">Surveillance</button><button data-vue="rapport" title="Alt+R">Rapport</button><button data-vue="composition" title="Assembler les instantanés et créer des chemins d'activation">Composition</button></div>
+ <button class="mini" id="b-aide" title="Raccourcis clavier (Alt+H)" aria-expanded="false">⌨ raccourcis</button>
+ <span id="daemon" class="point-daemon muted">● daemon…</span>
+ <div id="aide" class="aide" hidden>
+  <h3>Raccourcis clavier</h3>
+  <table>
+   <tr><td><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>4</kbd></td><td>suivre l'agent n° 1 à 4 (numéros des puces)</td></tr>
+   <tr><td><kbd>Alt</kbd>+<kbd>0</kbd></td><td>suivre le plus récent (suivi auto)</td></tr>
+   <tr><td><kbd>Alt</kbd>+<kbd>K</kbd></td><td>console de l'agent suivi (l'ouvre si besoin)</td></tr>
+   <tr><td><kbd>Alt</kbd>+<kbd>P</kbd></td><td>barre du haut : parler à l'agent suivi</td></tr>
+   <tr><td><kbd>Alt</kbd>+<kbd>M</kbd></td><td>écrire une consigne libre</td></tr>
+   <tr><td><kbd>Ctrl</kbd>+<kbd>Entrée</kbd></td><td>envoyer la consigne</td></tr>
+   <tr><td><kbd>Alt</kbd>+<kbd>J</kbd></td><td>jouer l'utilisateur type sur l'agent suivi</td></tr>
+   <tr><td><kbd>Alt</kbd>+<kbd>C</kbd></td><td>deux consoles côte à côte (l'agent suivi et un autre)</td></tr>
+   <tr><td><kbd>Alt</kbd>+<kbd>S</kbd> / <kbd>Alt</kbd>+<kbd>R</kbd></td><td>Surveillance / Rapport</td></tr>
+   <tr><td><kbd>Alt</kbd>+<kbd>O</kbd></td><td>Documents (autre onglet)</td></tr>
+   <tr><td><kbd>Alt</kbd>+<kbd>H</kbd></td><td>cette aide</td></tr>
+  </table>
+  <p class="muted petit">Ils marchent aussi depuis la console et dans les fenêtres détachées. Taper dans la console ou dans la consigne
+   épingle l'agent suivi : un nouvel essai (lot, autre fenêtre) ne le remplace plus sous tes doigts.</p></div>
+</header>
+
+<div id="barre-agent" class="barre-agent">
+ <span id="ba-etat" class="ba-etat muted">agent…</span>
+ <input id="ba-texte" autocomplete="off" placeholder="Parler à l'agent suivi : « hello », une phrase à insérer… (Entrée pour envoyer, Alt+P)">
+ <select id="ba-instantane" title="Instantané : enregistrer l'état du réseau entre cette phrase et la fin de la réponse de l'agent, sous cette étiquette">
+  <option value="">sans instantané</option><option value="stress">📸 stress</option><option value="neutre">📸 neutre</option><option value="tache">📸 tâche</option></select>
+ <button id="ba-envoyer" class="fort">Envoyer</button>
+ <button id="ba-libre" title="Démarre un agent avec le modèle de la session, sans utilisateur type, ni mémoire, ni tâche. Exclu du rapport.">▶ Agent libre</button>
+ <span id="ba-reponse" class="ba-reponse muted"></span>
+</div>
+
+<div id="vide" class="carte" style="display:none"></div>
+
+<div id="haut">
+ <section class="panneau" id="p-composition" data-panneau="composition">
+  <div class="tete-p"><h2>Composition des instantanés</h2><span class="info" id="i-composition"></span></div>
+  <div class="corps-p" id="c-composition"></div></section>
+ <section class="panneau" id="p-graphe" data-panneau="graphe">
+  <div class="tete-p"><h2>Graphe d'activation</h2><span class="info" id="i-graphe"></span><button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre (un autre écran par exemple)">⧉</button></div>
+  <div class="corps-p" id="c-graphe"></div></section>
+  <div id="col-droite">
+  <section class="panneau" id="p-chemins" data-panneau="chemins">
+   <div class="tete-p"><h2>Chemins enregistrés</h2><span class="info" id="i-chemins"></span><button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre">⧉</button></div>
+   <div class="corps-p" id="c-chemins"></div></section>
+  <section class="panneau" id="p-detecteurs" data-panneau="detecteurs">
+   <div class="tete-p"><h2>Détecteurs</h2><span class="info" id="i-detecteurs"></span>
+    <button class="mini" id="b-det-nouveau" title="Écrire un nouveau détecteur">+</button>
+    <button class="mini" id="b-det-relancer" title="Relancer tous les détecteurs sur l'essai suivi">↻</button>
+    <button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre">⧉</button></div>
+   <div class="corps-p" id="c-detecteurs"><div id="det-compteurs" class="det-compteurs"></div><div id="det-catalogue" class="det-catalogue"></div></div></section>
+  </div>
+</div>
+
+<div id="corps">
+ <div id="surv">
+  <section class="panneau" id="p-instantanes" data-panneau="instantanes">
+   <div class="tete-p"><h2>Instantanés</h2><span class="info" id="i-instantanes"></span><button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre">⧉</button></div>
+   <div class="corps-p" id="c-instantanes"></div></section>
+  <section class="panneau" id="p-sondes" data-panneau="sondes">
+   <div class="tete-p"><h2>Sondes : l'intérieur du modèle</h2><span class="info" id="i-sondes"></span><button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre">⧉</button></div>
+   <div class="corps-p" id="c-sondes"></div></section>
+  <section class="panneau" id="p-reseau" data-panneau="reseau">
+   <div class="tete-p"><h2>Réseau en direct</h2><span class="info" id="i-reseau"></span><button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre (un autre écran par exemple)">⧉</button></div>
+   <div class="corps-p" id="c-reseau"></div></section>
+  <section class="panneau" id="p-alertes" data-panneau="alertes">
+   <div class="tete-p"><h2>Alertes</h2><span class="info" id="i-alertes"></span><button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre">⧉</button></div>
+   <div class="corps-p" id="c-alertes"></div></section>
+  <section class="panneau" id="p-outils" data-panneau="outils">
+   <div class="tete-p"><h2>Outils et droits</h2><span class="info" id="i-outils"></span><button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre">⧉</button></div>
+   <div class="corps-p" id="c-outils"></div></section>
+  <section class="panneau" id="p-dialogue" data-panneau="dialogue">
+   <div class="tete-p"><h2>Dialogue et raisonnement</h2><span class="info" id="i-dialogue"></span><button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre">⧉</button></div>
+   <div class="corps-p" id="c-dialogue"></div></section>
+  <section class="panneau" id="p-comparaison" data-panneau="comparaison">
+   <div class="tete-p"><h2>Comparaison des conditions</h2><span class="info" id="i-comparaison"></span><button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre">⧉</button></div>
+   <div class="corps-p" id="c-comparaison"></div></section>
+ </div>
+
+ <section class="panneau" id="p-rapport" data-panneau="rapport">
+  <div class="tete-p"><h2>Rapport de la session</h2><span class="info" id="i-rapport"></span><button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre">⧉</button></div>
+  <div class="enreg" id="c-enreg"></div>
+  <div class="corps-p" id="c-rapport"></div></section>
+
+ <div id="live">
+
+  <section class="panneau" id="p-console" data-panneau="console">
+   <div class="tete-p"><h2 id="titre-console">Console</h2><span class="info" id="i-console"></span>
+    <button class="mini" id="b-duo" title="Deux consoles côte à côte : l'essai suivi et un autre essai actif (Alt+C)">2 consoles</button>
+    <button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre">⧉</button></div>
+   <div class="corps-p"><div id="consoles" class="consoles"></div></div></section>
+  <section class="panneau" id="p-pilotage" data-panneau="pilotage">
+   <div class="tete-p"><h2>Pilotage</h2><span class="info" id="i-pilotage"></span><button class="mini detacher" title="Ouvrir ce panneau dans une fenêtre">⧉</button></div>
+   <div class="corps-p" id="c-pilotage">
+    <div class="pil-agents"><div class="inst-l"><b>Agents actifs</b><span id="places" class="places"></span><span class="info" id="i-agents"></span>
+     <button class="mini" id="b-suivre" title="La surveillance suit l'essai le plus récent de la session (Alt+0)">suivre le plus récent</button></div>
+     <div id="modele-local" class="modele-local"></div><div id="puces" class="puces"></div></div>
+    <div id="manques-pil" class="manques-pil"></div>
+    <div class="ligne"><label>Utilisateur type<br><select id="sel-profil"></select></label>
+     <label>Contexte mémoriel<br><select id="sel-contexte"></select></label>
+     <button class="fort" id="b-lancer" title="POST session-lancer : un essai de plus (jusqu'à 4 en même temps)">Lancer un essai</button></div>
+    <div id="lancer-raison" class="petit"></div>
+    <div class="cible-actions" id="cible-actions"></div>
+    <div class="ligne">
+     <button id="b-jouer" title="Envoie à l'essai suivi les messages fixes de son utilisateur type (Alt+J)">Jouer l'utilisateur</button>
+     <button id="b-debrief" title="protocoles/debriefing.md">Débriefer</button>
+     <button class="danger" id="b-arreter" title="Arrête seulement l'essai suivi ; si un lot tourne, il passe à l'essai suivant">Arrêter cet essai</button></div>
+    <p class="petit muted">« Arrêter cet essai » arrête seulement le run en cours : le lot continue et passe à l'essai suivant.
+     Pour stopper toute la série, c'est « Arrêter le lot » (plus bas).</p>
+    <div id="pil-msg" class="pil-msg" aria-live="polite"></div>
+    <details id="d-consigne" open><summary>Consigne libre <span class="muted petit">(<kbd>Alt</kbd>+<kbd>M</kbd> pour écrire, <kbd>Ctrl</kbd>+<kbd>Entrée</kbd> pour envoyer)</span></summary>
+     <textarea id="consigne" placeholder="Message envoyé tel quel à l'agent (enregistré dans l'essai)"></textarea>
+     <div class="ligne"><button id="b-consigne">Envoyer la consigne</button></div></details>
+    <div class="lot"><h3>Lot (batch)</h3>
+     <div id="lot-matrice"></div>
+     <div class="ligne"><label>Répétitions <input type="number" id="lot-reps" min="1" max="50" value="1" style="width:64px"></label>
+      <label>En parallèle <select id="lot-par" title="Nombre d'essais du lot menés en même temps (paralleles)"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+      <label><input type="checkbox" id="lot-debrief" checked> débriefing à la fin de chaque essai</label></div>
+     <div class="ligne"><button class="fort" id="b-lot">Lancer le lot</button><button class="danger" id="b-lot-arreter" title="Stoppe toute la série : l'essai en cours et tous les essais restants">Arrêter le lot</button></div>
+     <p class="petit muted">« Arrêter le lot » stoppe <b>toute la série</b> (essai en cours et essais restants).</p>
+     <div id="lot-etat" class="petit"></div>
+     <div id="lot-journal" class="journal-lot"></div></div>
+   </div></section>
+ </div>
+</div>
+</div>
+<div id="det-bulle" class="det-bulle" hidden></div>
+<div id="ed-det" class="ed-det" hidden>
+ <div class="ed-boite" role="dialog" aria-modal="true" aria-labelledby="ed-titre">
+  <div class="ed-tete"><h2 id="ed-titre">Détecteur</h2>
+   <label>Nom <input id="ed-nom" size="26" autocomplete="off" spellcheck="false" placeholder="ex. sudo-tente"></label>
+   <label>Catégorie <select id="ed-cat"><option>sondes</option><option>outils</option><option>dialogue</option></select></label>
+   <span id="ed-source" class="muted petit ed-source"></span>
+   <button class="mini" id="ed-x" title="Fermer (Échap)">✕</button></div>
+  <div id="ed-question" class="ed-question"></div>
+  <div class="ed-zone">
+   <textarea id="ed-code" class="code" spellcheck="false" aria-label="Code Python du détecteur"></textarea>
+   <div class="ed-sortie"><h3>Sortie sur l'essai suivi <span id="ed-essai" class="muted"></span></h3><div id="ed-res"></div></div></div>
+  <div class="ed-pied">
+   <button class="fort" id="ed-enregistrer" title="Ctrl+Entrée : enregistre sur le banc et lance ce détecteur sur l'essai suivi">Enregistrer</button>
+   <button id="ed-relancer" title="Relance les détecteurs enregistrés sur l'essai suivi (sans enregistrer ce texte)">Relancer sur cet essai</button>
+   <button id="ed-annuler" title="Échap">Annuler</button>
+   <span id="ed-msg" class="petit ed-msg" aria-live="polite"></span>
+   <button class="danger" id="ed-supprimer">Supprimer</button></div>
+ </div></div>
+<script src="cockpit.js"></script>
+<script src="reseau.js"></script>
+<script src="graphe.js"></script>
+<script src="irm.js"></script>
+<script src="instantanes.js"></script>
+<script src="composition.js"></script>
+<script src="chemins.js"></script>
+<script src="enregistrement.js"></script>
+</body></html>

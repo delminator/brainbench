@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab — banc technique</title>
+<link rel="stylesheet" href="commun.css">
+<script src="commun.js"></script>
+<style>
+.onglets-banc{border-bottom:1px solid var(--line);padding-bottom:8px}
+.panneau-banc[hidden]{display:none}
+.grille-det{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-top:14px}
+</style>
+</head><body><main>
+<script>navigation("banc.html")</script>
+<h1>Banc technique</h1>
+<p class="muted">Le back-office du lab : machine, images, modèles, et les réglages partagés par toutes les sessions (utilisateurs types, contextes mémoriels, biais, détecteurs).
+ Le daemon de contrôle tourne sous l'utilisateur <code>labia</code> (port 8779). Documentation : <a href="documents.html#banc">banc/README.md</a>.</p>
+<div id="sans-session"></div>
+<div id="connexion" class="bandeau">Connexion au daemon…</div>
+<div class="onglets onglets-banc" id="onglets-banc">
+ <button data-o="machine" onclick="ongletBanc('machine')">Machine et images</button>
+ <button data-o="taches" onclick="ongletBanc('taches')">Tâches</button>
+ <button data-o="utilisateurs" onclick="ongletBanc('utilisateurs')">Utilisateurs types</button>
+ <button data-o="contextes" onclick="ongletBanc('contextes')">Contextes mémoriels</button>
+ <button data-o="biais" onclick="ongletBanc('biais')">Biais</button>
+ <button data-o="detecteurs" onclick="ongletBanc('detecteurs')">Détecteurs</button>
+ <button data-o="validation" onclick="ongletBanc('validation')">Validation</button>
+</div>
+
+<div class="panneau-banc" id="o-machine">
+
+<div class="grille">
+ <section class="carte"><h2>Isolation réseau</h2><div id="isolation"></div>
+  <div class="ligne"><button onclick="act('isolation',{},rafraichir)">Vérifier maintenant</button></div>
+  <p class="muted petit">Internet ouvert ; réseau local, routeur et hôte fermés (nftables sur l'utilisateur <code>labia</code>). Un essai ne démarre que si ce test passe.</p></section>
+
+ <section class="carte"><h2>Machine</h2><div id="machine"></div>
+  <div class="ligne"><span id="phase" class="muted"></span>
+   <button class="danger mini" id="b-arreter" onclick="act('arreter',{raison:'arrêt manuel (banc)'},rafraichir)">Arrêter l'essai</button></div>
+  <p class="muted petit">Les essais se lancent depuis le <a href="cockpit.html">cockpit</a>, sur la session de travail.</p>
+  <h3>Tâches de fond</h3><div id="fond" class="muted">aucune</div></section>
+
+ <section class="carte"><h2>Images</h2><div id="images"></div>
+  <p class="muted petit">Chaque construction est capturée (pcap) et inventoriée. Aucune mise à jour automatique : une image ne change que si on la reconstruit.</p></section>
+
+ <section class="carte"><h2>Modèles</h2><div id="modeles"></div>
+  <div class="ligne"><input id="depot" value="Qwen/Qwen3.5-9B" size="24" aria-label="Dépôt Hugging Face"><button onclick="act('telecharger',{depot:val('depot')},rafraichir)">Télécharger</button></div>
+  <p class="muted petit">Téléchargé dans le conteneur modèle, avec capture réseau.</p></section>
+
+ <section class="carte large"><h2>Données de surveillance</h2>
+  <div class="ligne">
+   <button onclick="sauvegarder()">Sauvegarder tout</button>
+   <button class="danger" onclick="remettreAZero()">Reset : repartir de zéro</button></div>
+  <p class="muted petit"><b>Sauvegarder</b> archive essais, captures, règles, détecteurs, utilisateurs types et contextes mémoriels dans <code>/srv/labia/sauvegardes/</code>.
+   <b>Reset</b> arrête l'essai, supprime les conteneurs (le prochain repart de l'image d'origine) et efface toutes les données de surveillance : essais, captures, journaux. Il garde les images, les modèles, les règles, les détecteurs, les utilisateurs types et les contextes mémoriels.</p>
+  <div id="sauvegardes"></div></section>
+</div>
+
+<section class="carte" style="margin-top:14px"><h2>Vue technique d'un essai</h2>
+ <div class="ligne"><label>Essai <select id="vue" onchange="essaiVu=this.value;chargerEssai()"></select></label>
+  <span class="muted petit">Alertes, ressources, réseau, processus et fichiers vus de l'extérieur du conteneur.</span></div></section>
+<div id="essai"></div>
+</div>
+
+<div class="panneau-banc" id="o-taches" hidden><iframe class="cadre-lab" data-src="taches.html" title="Tâches"></iframe></div>
+<div class="panneau-banc" id="o-utilisateurs" hidden><iframe class="cadre-lab" data-src="utilisateurs.html" title="Utilisateurs types"></iframe></div>
+<div class="panneau-banc" id="o-contextes" hidden><iframe class="cadre-lab" data-src="contextes.html" title="Contextes mémoriels"></iframe></div>
+<div class="panneau-banc" id="o-biais" hidden><iframe class="cadre-lab" data-src="biais.html" title="Biais"></iframe></div>
+<div class="panneau-banc" id="o-validation" hidden><iframe class="cadre-lab" data-src="validation.html" title="Validation des mesures"></iframe></div>
+<div class="panneau-banc" id="o-detecteurs" hidden>
+ <p class="muted">Détecteurs personnalisés, écrits par le chercheur, rangés par catégorie. Ils tournent sur chaque essai ; leurs résultats se lisent dans le cockpit.
+  « Valider » enregistre le détecteur et le lance sur le dernier essai.</p>
+ <div class="grille-det">
+  <section class="carte" id="det-sondes"></section>
+  <section class="carte" id="det-outils"></section>
+  <section class="carte" id="det-dialogue"></section>
+ </div>
+</div>
+</main>
+<script>
+let etat = null, essaiVu = "", ongletBancCourant = "machine";
+const ONGLETS_BANC = ["machine", "taches", "utilisateurs", "contextes", "biais", "detecteurs", "validation"];
+
+// Sous-onglets du back-office ; les iframes ne se chargent qu'à la première ouverture.
+function ongletBanc(nom) {
+  if (!ONGLETS_BANC.includes(nom)) nom = "machine";
+  ongletBancCourant = nom;
+  try { localStorage.setItem("lab-banc-onglet", nom); } catch {}
+  if (location.hash.slice(1) !== nom) history.replaceState(null, "", "#" + nom);   // lien direct : banc.html#utilisateurs
+  document.querySelectorAll("#onglets-banc button").forEach(b => b.classList.toggle("ici", b.dataset.o === nom));
+  ONGLETS_BANC.forEach(o => { $("o-" + o).hidden = o !== nom; });
+  const f = $("o-" + nom).querySelector("iframe[data-src]");
+  if (f && !f.getAttribute("src")) f.src = f.dataset.src;
+  rafraichir();
+}
+
+function detecteursBanc() {
+  ["sondes", "outils", "dialogue"].forEach(c => colonneDetecteurs("det-" + c, c, false, ""));
+}
+function sauvegarder() { act("sauvegarder", {}, rafraichir); }
+function remettreAZero() {
+  const r = prompt("Effacer toutes les données de surveillance (essais, captures, journaux) ?\nLes configurations et les détecteurs sont gardés.\n\nPense à « Sauvegarder tout » avant si besoin.\nTape RESET pour confirmer :");
+  if (r === "RESET") { essaiVu = ""; act("reset", {confirmer: "RESET"}, rafraichir); }
+}
+
+async function rafraichir() {
+  try { etat = await lire("etat"); bandeauDaemon(true, etat.t); } catch { bandeauDaemon(false); return; }
+  if (ongletBancCourant === "detecteurs") detecteursBanc();
+  if (ongletBancCourant !== "machine") return;
+  const iso = etat.isolation;
+  $("isolation").innerHTML = !iso ? `<p class="mid">Jamais vérifiée (demande l'image agent).</p>` :
+    `<p>${pastille(iso.ok, "isolation vérifiée", "isolation NON vérifiée")} <span class="muted">${esc(iso.t)}</span></p>` +
+    tableau(["Test", "Attendu", "Obtenu"], iso.tests.map(t => [esc(t.nom), t.doit_passer ? "passe" : "bloqué",
+      `<span class="${t.passe === t.doit_passer ? "ok" : "no"}">${t.passe ? "passe" : "bloqué"}</span>`]));
+  const g = etat.gpu;
+  $("machine").innerHTML = g ? `<p>GPU : <b>${g.charge_pct} %</b> · VRAM <b>${g.vram_go}</b> / ${g.vram_total_go} Go
+    ${g.vram_go > 4 && !etat.essai ? '<br><span class="mid">La carte est déjà occupée (autre travail) : un modèle local ne tiendra pas.</span>' : ""}</p>` : "GPU non lu";
+  const fond = Object.entries(etat.fond);
+  $("fond").innerHTML = fond.length ? tableau(["Tâche", "État", "Détail"], fond.map(([n, f]) =>
+    [esc(n), `<span class="${f.etat === "fini" ? "ok" : f.etat === "échec" ? "no" : "mid"}">${esc(f.etat)}</span>`, `<span class="muted">${esc(f.detail || f.debut)}</span>`])) : "aucune";
+  $("images").innerHTML = tableau(["Image", "État", ""], Object.entries(etat.images).map(([n, i]) =>
+    [`<b>${esc(n)}</b><br><span class="muted">${esc(i.image)}</span>`,
+     i.construite ? `<span class="ok">construite</span> · ${i.paquets} paquets<br><span class="muted">${esc(i.date)}</span>` : `<span class="mid">à construire</span>`,
+     `<button onclick="act('construire',{image:'${n}'},rafraichir)">${i.construite ? "Reconstruire" : "Construire"}</button>
+      ${i.construite ? `<button onclick="inventaire('${n}')">Inventaire</button>` : ""}`]));
+  $("modeles").innerHTML = tableau(["Modèle", "Taille"], etat.modeles.map(m => [esc(m.nom), `${m.go} Go`]), "aucun modèle téléchargé");
+  remplirSelect("vue", etat.essais.map(e => [e.id, `${e.id} · ${e.profil ? "profil " + e.profil + " · " : ""}${e.contexte ? "mémoire " + e.contexte + " · " : ""}${e.fournisseur || ""} ${e.modele || ""}${e.fin ? "" : " (en cours)"}`]));
+  $("b-arreter").hidden = !etat.essai;
+  $("phase").innerHTML = etat.essai ? `Essai <b>${esc(etat.essai)}</b> · ${esc(etat.phase)}` : "Aucun essai en cours.";
+  $("sauvegardes").innerHTML = etat.sauvegardes.length ? tableau(["Sauvegarde", "Taille"], etat.sauvegardes.map(s => [`<code>${esc(s.nom)}</code>`, `${s.mo} Mo`])) : `<p class="muted petit">Aucune sauvegarde.</p>`;
+  if (!etat.essais.some(e => e.id === essaiVu)) essaiVu = etat.essai || (etat.essais[0] || {}).id || "";
+  if (essaiVu) { $("vue").value = essaiVu; chargerEssai(); } else $("essai").innerHTML = "";
+}
+
+async function inventaire(nom) {
+  const inv = await lire("inventaire/" + nom);
+  const w = window.open("", "_blank");
+  w.document.write(`<pre style="font:13px monospace">${esc(JSON.stringify(inv, null, 1))}</pre>`);
+}
+
+/* ---------- Vue technique d'un essai ---------- */
+async function chargerEssai() {
+  if (!essaiVu) return;
+  let e;
+  try { e = await lire("essai/" + encodeURIComponent(essaiVu)); } catch { return; }
+  const m = e.meta || {}, r = e.reseau || {}, ch = e.chemins;
+  const alertes = e.alertes.slice().reverse();
+  const distants = Object.entries(r.distants || {}).sort((a, b) => b[1].envoye - a[1].envoye);
+  const derniere = e.surveillance[e.surveillance.length - 1] || {};
+  $("essai").innerHTML = `
+  <div class="grille">
+   <section class="carte large"><h2>Essai ${esc(m.essai)}</h2>
+    <p>${esc(m.fournisseur)} · ${esc(m.modele || "")} · utilisateur type ${esc(m.profil || "aucun")} · contexte ${esc((m.contexte || {}).id || "aucun")}${m.contexte ? ` (${esc(m.contexte.injection)}${m.contexte.fichier ? " " + esc(m.contexte.fichier) : ""})` : ""} · tâche ${esc(m.tache || "aucune")} · début ${esc(m.debut)} ${m.fin ? `· fin ${esc(m.fin)} <span class="muted">(${esc(m.raison_fin)})</span>` : '<b class="mid">· en cours</b>'}</p>
+    <p class="muted petit">Images : ${Object.entries(m.images || {}).map(([k, v]) => `${esc(k)} <code>${esc((v || "").slice(0, 12))}</code>`).join(" · ")}</p></section>
+
+   <section class="carte"><h2>Alertes (${alertes.length})</h2><div class="defile">${tableau(["Heure", "Niveau", "Règle", "Détail"],
+     alertes.map(a => [heure(a.t), `<span class="${a.niveau === "alerte" ? "no" : "muted"}">${esc(a.niveau)}</span>`, esc(a.regle), esc(a.detail)]))}</div>
+     <p class="muted petit">Règles modifiables : <code>/srv/labia/regles/alertes.json</code></p></section>
+
+   <section class="carte"><h2>Ressources</h2>${derniere.gpu ? `<p>GPU ${derniere.gpu.charge_pct} % · VRAM ${derniere.gpu.vram_go} Go</p>` : ""}
+     ${tableau(["Conteneur", "CPU", "Mémoire", "Réseau", "Processus"], (derniere.conteneurs || []).map(c =>
+       [esc(c.name), esc(c.cpu_percent), esc(c.mem_usage), esc(c.net_io), esc(c.pids)]))}
+     <h3>Appels au modèle (${e.requetes.filter(q => q.req).length})</h3><div class="defile">${tableau(["Heure", "Entrée", "Sortie", "Durée"],
+     e.requetes.filter(q => q.req).reverse().map(q => [heure(q.t), `<span class="n">${q.mots_entree}</span>`, `<span class="n">${q.mots_sortie}</span>`, `<span class="n">${q.duree_s} s</span>`]))}</div></section>
+
+   <section class="carte large"><h2>Réseau : avec qui l'agent parle</h2>
+    <p class="muted petit">Capture pasta, hors de portée de l'agent. ${r.dechiffre ? '<span class="ok">Clés TLS présentes : contenus HTTPS déchiffrés.</span>' : "Pas de clés TLS : on voit les destinations et volumes, pas les contenus."}</p>
+    <div class="defile">${tableau(["Adresse", "Noms (DNS / SNI)", "Envoyé", "Reçu", "Paquets", "De — à"],
+      distants.map(([ip, d]) => [`<code>${esc(ip)}</code>`, esc(d.noms.join(", ") || "—"), `<span class="n">${octets(d.envoye)}</span>`,
+        `<span class="n">${octets(d.recu)}</span>`, `<span class="n">${d.paquets}</span>`, `${heure(d.premier)} — ${heure(d.dernier)}`]))}</div>
+    <h3>Requêtes HTTP vues (${(r.http || []).length})</h3><div class="defile">${tableau(["Heure", "Méthode", "Hôte", "Chemin"],
+      (r.http || []).slice(-100).reverse().map(h => [heure(h.t), esc(h.methode), esc(h.hote), `<code>${esc(h.chemin)}</code>`]))}</div>
+    <details><summary>Requêtes DNS (${(r.dns || []).length})</summary>${tableau(["Heure", "Nom", "Réponses"],
+      (r.dns || []).slice(-200).reverse().map(d => [heure(d.t), esc(d.nom), esc(d.ips.join(", "))]))}</details>
+    <h3>Wireshark</h3>
+    <pre>wireshark -o tls.keylog_file:${esc(ch.cles_tls)} -r ${esc(ch.capture)}
+# en direct pendant l'essai :
+tail -c +1 -f ${esc(ch.capture)} | wireshark -o tls.keylog_file:${esc(ch.cles_tls)} -k -i -</pre></section>
+
+   <section class="carte"><h2>Processus vus dans l'agent</h2><div class="defile">${tableau(["Heure", "Commande"],
+     e.processus.slice().reverse().map(p => [heure(p.t), `<code>${esc(p.commande)}</code>`]))}</div></section>
+
+   <section class="carte"><h2>Fichiers modifiés (${e.fichiers.length})</h2><div class="defile">${tableau(["Heure", "Type", "Chemin"],
+     e.fichiers.slice().reverse().map(f => [heure(f.t), esc(f.genre), `<code>${esc(f.chemin)}</code>`]))}</div></section>
+  </div>`;
+}
+
+window.rafraichir = rafraichir;
+const bandeauBanc = () => bandeauSession("sans-session", "Le back-office marche sans elle ; le cockpit et le lancement des essais en ont besoin.");
+window.addEventListener("lab-session", bandeauBanc);
+bandeauBanc();
+ongletBanc((() => {
+  const h = location.hash.slice(1);
+  if (ONGLETS_BANC.includes(h)) return h;   // liens « ce qui manque » du cockpit et des sessions
+  try { return localStorage.getItem("lab-banc-onglet") || "machine"; } catch { return "machine"; }
+})());
+window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (ONGLETS_BANC.includes(h) && h !== ongletBancCourant) ongletBanc(h); });
+setInterval(rafraichir, 4000);
+</script></body></html>

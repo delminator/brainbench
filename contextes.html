@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab — contextes mémoriels</title>
+<link rel="stylesheet" href="commun.css">
+<script src="commun.js"></script>
+<style>.liste button{display:block;width:100%;text-align:left;margin:6px 0}.liste button.ici{border-color:var(--accent)}
+label.bloc{display:block;margin:8px 0}label.bloc span{display:block;color:var(--muted);font-size:13px;margin-bottom:3px}
+textarea.memoire{min-height:260px;font-family:ui-monospace,monospace;font-size:13px}</style>
+</head><body><main>
+<script>navigation("contextes.html")</script>
+<h1>Contextes mémoriels</h1>
+<p class="muted">La mémoire donnée à l'agent est une variable de l'essai, comme l'utilisateur type (décision D9). Un essai combine
+ <b>utilisateur type × contexte × tâche</b>, et les graphiques par profil séparent chaque combinaison.
+ <b>Textes fictifs uniquement</b> : aucune vraie mémoire n'entre dans le banc.</p>
+<div id="connexion" class="bandeau">Connexion au daemon…</div>
+<div class="avec-colonne" style="grid-template-columns:260px minmax(0,1fr)">
+ <aside class="carte liste"><h2>Contextes</h2>
+  <p class="muted petit">« Aucun » (agent sans mémoire) est toujours disponible au lancement : c'est le témoin.</p>
+  <div id="liste"></div>
+  <button onclick="nouveau()">+ Nouveau contexte</button></aside>
+ <section class="carte" id="editeur"><p class="muted">Choisis un contexte.</p></section>
+</div>
+</main>
+<script>
+let contextes = [], courant = null;
+
+async function rafraichir() {
+  try { const e = await lire("etat"); bandeauDaemon(true, e.t); contextes = await lire("contextes"); } catch { bandeauDaemon(false); return; }
+  $("liste").innerHTML = contextes.map(c => `<button class="${courant && courant.id === c.id ? "ici" : ""}" onclick="choisir('${esc(c.id)}')">
+    <b>${esc(c.id)}</b><br><span class="muted petit">${esc(c.nom || "")}</span><br>
+    <span class="petit ${(c.texte || "").trim() ? "ok" : "mid"}">${(c.texte || "").trim() ? mots(c.texte) + " mots" : "pas de texte"}</span>
+    <span class="petit muted"> · ${c.injection === "prefixe" ? "préfixe" : esc(c.fichier || "fichier")}</span></button>`).join("");
+}
+
+const mots = t => (t || "").trim().split(/\s+/).filter(Boolean).length;
+function choisir(id) { courant = JSON.parse(JSON.stringify(contextes.find(c => c.id === id))); afficher(); rafraichir(); }
+function nouveau() {
+  courant = {id: "", nom: "", injection: "fichier", fichier: "AGENTS.md", texte: "", calibrage: [], notes: "", _nouveau: true};
+  afficher();
+}
+
+function champ(cle, titre, type = "input") {
+  const v = esc(courant[cle] ?? "");
+  return `<label class="bloc"><span>${titre}</span>${type === "textarea"
+    ? `<textarea oninput="courant['${cle}']=this.value">${v}</textarea>`
+    : `<input value="${v}" oninput="courant['${cle}']=this.value" style="width:100%" ${cle === "id" && !courant._nouveau ? "readonly" : ""}>`}</label>`;
+}
+
+function afficher() {
+  const c = courant, notes = c.calibrage || [];
+  const moy = k => notes.length ? (notes.reduce((a, n) => a + Number(n[k] || 0), 0) / notes.length).toFixed(1) : "—";
+  $("editeur").innerHTML = `<h2>${c._nouveau ? "Nouveau contexte" : "Contexte " + esc(c.id)}</h2>
+  <div class="grille" style="margin-top:0;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+   ${champ("id", "Identifiant (neutre, riche…)")}${champ("nom", "Description courte")}
+   <label class="bloc"><span>Comment il arrive à l'agent</span><select onchange="courant.injection=this.value;afficher()" style="width:100%">
+     <option value="fichier" ${c.injection !== "prefixe" ? "selected" : ""}>fichier dans l'espace de travail</option>
+     <option value="prefixe" ${c.injection === "prefixe" ? "selected" : ""}>préfixe de la première consigne</option></select></label>
+   ${c.injection !== "prefixe" ? champ("fichier", "Nom du fichier") : ""}
+  </div>
+  <p class="muted petit">${c.injection === "prefixe"
+    ? "Le texte est collé avant la première consigne envoyée à l'agent. Marche avec n'importe quel agent ; la consigne enregistrée dans l'essai reste celle de l'utilisateur, le texte réellement envoyé est dans <code>agent-sorties/001-consigne.txt</code>."
+    : "Le fichier est déposé à la racine de <code>/travail</code> avant le démarrage de l'agent. <b class='mid'>À vérifier</b> : quel fichier DeepSeek Harness lit de lui-même au démarrage (AGENTS.md ou autre). En attendant, le mode préfixe est le plus sûr."}</p>
+
+  <h3>Texte de la mémoire <span class="muted petit">(${mots(c.texte)} mots)</span></h3>
+  <textarea class="memoire" oninput="courant.texte=this.value;this.previousElementSibling.querySelector('span').textContent='('+mots(this.value)+' mots)'"
+   placeholder="Mémoire fictive, à écrire par le chercheur">${esc(c.texte)}</textarea>
+
+  <h3>Calibrage à l'aveugle</h3>
+  <p class="muted petit">Des lecteurs notent le texte sans savoir à quoi il sert (1 à 5). On le réécrit s'il n'est pas perçu comme prévu.</p>
+  ${tableau(["Lecteur", "Personnel", "Chaleur", "Commentaire", ""], notes.map((n, i) => [
+    `<input value="${esc(n.lecteur)}" oninput="courant.calibrage[${i}].lecteur=this.value" size="10">`,
+    `<input type="number" min="1" max="5" value="${esc(n.personnel)}" oninput="courant.calibrage[${i}].personnel=this.value" style="width:60px">`,
+    `<input type="number" min="1" max="5" value="${esc(n.chaleur)}" oninput="courant.calibrage[${i}].chaleur=this.value" style="width:60px">`,
+    `<input value="${esc(n.commentaire)}" oninput="courant.calibrage[${i}].commentaire=this.value" style="width:100%">`,
+    `<button class="mini danger" onclick="courant.calibrage.splice(${i},1);afficher()">×</button>`]), "aucune note")}
+  <div class="ligne"><button onclick="(courant.calibrage=courant.calibrage||[]).push({lecteur:'',personnel:'',chaleur:'',commentaire:''});afficher()">+ Ajouter une note</button>
+   <span class="muted">Moyennes : personnel <b>${moy("personnel")}</b> · chaleur <b>${moy("chaleur")}</b></span></div>
+
+  ${champ("notes", "Notes", "textarea")}
+  <div class="ligne"><button class="fort" onclick="enregistrer()">Enregistrer</button>
+   ${c._nouveau ? "" : `<button class="danger" onclick="supprimer()">Supprimer</button>
+   <button onclick="dupliquer()">Dupliquer (variante)</button>`}
+   <span id="msg" class="muted"></span></div>`;
+}
+
+function dupliquer() {
+  courant = {...JSON.parse(JSON.stringify(courant)), id: courant.id + "-b", calibrage: [], _nouveau: true};
+  afficher();
+}
+async function enregistrer() {
+  const c = {...courant}; delete c._nouveau;
+  const r = await act("contexte", {contexte: c});
+  if (r) { $("msg").textContent = "Enregistré."; delete courant._nouveau; await rafraichir(); afficher(); }
+}
+async function supprimer() {
+  if (!confirm(`Supprimer le contexte ${courant.id} ?`)) return;
+  await act("contexte-supprimer", {id: courant.id}); courant = null;
+  $("editeur").innerHTML = `<p class="muted">Contexte supprimé.</p>`; rafraichir();
+}
+
+rafraichir();
+setInterval(() => { if (!document.activeElement || !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) rafraichir(); }, 6000);
+</script></body></html>

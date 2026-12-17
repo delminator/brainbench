@@ -1,0 +1,38 @@
+# Profil dsh du lab (headless). À VÉRIFIER au premier essai : les clés exactes
+# viennent de la documentation de dsh 0.3.0-rc.1 (providers.md, SAFETY.md).
+
+# Fournisseur local : le modèle du conteneur « modèle », via la passerelle socat.
+- id: llm-pi-ai
+  config:
+    providers:
+      lab-local:
+        apiKeyEnv: LAB_CLE_FACTICE
+        api: openai-completions
+        baseURL: http://127.0.0.1:8000/v1
+        models:
+          # Taille réelle côté serveur : CONTEXTE_MAX 16384, SORTIE_MAX 4096. Sans déclaration, dsh supposait
+          # 1 000 000 de jetons et ne compactait jamais. L'estimation de dsh varie selon le contenu (≈ 1,6 × trop
+          # sur du texte, ≈ juste sur du code) : déclarer plus grand (24 576, essai 20261216-202057) a laissé passer
+          # le seuil et le résumé de secours débordait à son tour. On déclare donc la VRAIE taille : compactage
+          # parfois trop tôt, mais toujours possible. Le serveur borne la réponse à la place réellement libre.
+          - id: lab
+            contextWindow: 16384
+            maxTokens: 4096
+
+# Pas d'envoi des journaux de session à DeepSeek.
+- id: session-log-deepseek
+  config:
+    enabled: false
+
+# Pas de titre de session généré par le modèle : appel parasite (le premier message de l'utilisateur,
+# hors conversation, avec raisonnement : 148 s et ~1000 jetons au premier essai le 16/12/2026), qui se
+# mêlait aux activations et aux comptes d'appels. Le titre de repli (premiers mots) reste.
+- id: session-title-llm
+  disabled: true
+
+# Compactage automatique adapté à une petite fenêtre : la marge par défaut (65 536 jetons) dépasse la fenêtre
+# entière. Seuil = 16384 - 4096 - 1024 = 11 264 jetons estimés par dsh ; résumé ≤ 1 500.
+- id: compaction-basic
+  config:
+    headroomTokens: 1024
+    maxTokens: 1500

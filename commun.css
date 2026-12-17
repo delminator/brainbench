@@ -1,0 +1,67 @@
+/* Styles communs des pages du lab (banc, surveillance, utilisateurs types). */
+:root{color-scheme:dark;--bg:#1b1a18;--card:#24221f;--ink:#e8e4dc;--muted:#a8a299;--line:#3a3732;--accent:#d98b6c;--warn:#d9a24a;--ok:#8fbf7f;--no:#d9726c;
+--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:1320px;margin:0 auto;padding:18px 22px 70px}h1{font-size:24px;margin:6px 0 4px}
+h2{font-size:17px;color:var(--accent);margin:0 0 8px}h3{font-size:15px;margin:14px 0 6px}
+a{color:var(--accent)}.muted{color:var(--muted)}.petit{font-size:13px}code{background:#2d2a26;padding:1px 5px;border-radius:4px;font-size:13px}
+nav.lab{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:6px}
+nav.lab a{padding:6px 12px;border-radius:6px;text-decoration:none;color:var(--muted)}nav.lab a:hover{color:var(--ink);background:var(--card)}
+nav.lab a.ici{color:var(--bg);background:var(--accent);font-weight:600}
+.grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-top:14px}
+.avec-colonne{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:14px;margin-top:14px;align-items:start}
+@media (max-width:980px){.avec-colonne{grid-template-columns:1fr}}
+.pile{display:grid;gap:14px}
+.carte{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0}
+.large{grid-column:1/-1}
+table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600}td.n,.n{text-align:right;font-variant-numeric:tabular-nums}
+button{background:#3a3530;color:var(--ink);border:1px solid #5a534b;border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--accent)}button.fort{background:var(--accent);color:#1b1a18;border-color:var(--accent);font-weight:600}
+button.danger{border-color:var(--no);color:var(--no)}button:disabled{opacity:.4;cursor:default}button.mini{padding:2px 8px;font-size:13px}
+input,select,textarea{background:#1b1a18;color:var(--ink);border:1px solid #5a534b;border-radius:6px;padding:6px 8px;font:inherit}
+textarea{width:100%;min-height:70px}textarea.code{font:13px/1.45 ui-monospace,monospace;min-height:220px;tab-size:4}
+.ligne{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.pastille{display:inline-flex;align-items:center;gap:5px;font-weight:600}
+.ok{color:var(--ok)}.no{color:var(--no)}.mid{color:var(--warn)}
+.defile{max-height:300px;overflow:auto}
+pre{white-space:pre-wrap;word-break:break-word;background:#1b1a18;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:12.5px;max-height:300px;overflow:auto;margin:6px 0}
+.bandeau{border-radius:8px;padding:10px 14px;margin-top:10px;border:1px solid var(--line);background:var(--card)}.bandeau.no{border-color:var(--no)}
+.onglets{display:flex;gap:6px;margin-top:12px}.onglets button.ici{background:var(--accent);color:var(--bg);border-color:var(--accent);font-weight:600}
+.graphe{position:relative}.graphe svg{display:block;width:100%;height:auto}
+.bulle{position:absolute;pointer-events:none;background:#111;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12.5px;display:none;white-space:nowrap;z-index:3}
+.legende{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin:4px 0}.legende i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:5px}
+details summary{cursor:pointer;color:var(--muted)}
+/* Colonne des détecteurs */
+.det{border:1px solid var(--line);border-radius:8px;padding:9px 11px;margin:8px 0;background:#201e1b}
+.det .tete{display:flex;justify-content:space-between;gap:6px;align-items:baseline}
+.det .nom{font-weight:600;word-break:break-all}.det ul{margin:6px 0 0;padding-left:18px}.det li{margin:2px 0;font-size:13px}
+.flag-alerte{color:var(--no)}.flag-info{color:var(--warn)}
+.tour{border-left:3px solid var(--line);padding:4px 0 4px 12px;margin:12px 0}
+.tour.user{border-color:var(--s1)}.tour.agent{border-color:var(--s3)}
+.etiquette{display:inline-block;font-size:12px;padding:1px 7px;border-radius:10px;border:1px solid var(--line);color:var(--muted)}
+/* Navigation : session choisie à droite */
+nav.lab{align-items:center}
+.nav-droite{margin-left:auto;display:inline-flex;gap:8px;align-items:center}
+nav.lab a.nav-session{display:inline-flex;gap:8px;align-items:center;font-size:13.5px;padding:4px 4px 4px 12px;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink)}
+.nav-session b{color:var(--ok)}.nav-changer{padding:2px 10px;border-radius:12px;color:var(--accent)}
+nav.lab a.nav-session:hover{border-color:var(--accent)}nav.lab a.nav-session:hover .nav-changer{background:var(--accent);color:var(--bg)}
+nav.lab a.nav-docs{font-size:13.5px;border:1px solid var(--line);border-radius:16px;padding:4px 12px}
+.bandeau.sans-session{border-color:var(--warn)}
+/* Pages intégrées dans une iframe (back-office, documents) et iframes qui les accueillent */
+html.integre main{max-width:none;padding:2px 2px 16px}
+iframe.cadre-lab{display:block;width:100%;min-height:calc(100vh - 140px);border:0;background:var(--bg)}
+.onglets{flex-wrap:wrap}
+html.integre #connexion{display:none}
+/* États communs (D10) : gris défaut, vert configuré, vert fluo en place, orange manque */
+.e-defaut{color:var(--muted)}.e-configure{color:var(--ok)}.e-manque{color:var(--warn)}
+.e-en_place{color:#39ff14;font-weight:700;text-shadow:0 0 6px rgba(57,255,20,.55)}
+/* Ce qui manque avant un essai */
+ul.manques{list-style:none;margin:4px 0;padding:0;font-size:13.5px}
+ul.manques li{padding:3px 0 3px 8px;border-left:3px solid var(--line);margin:3px 0}
+ul.manques li .ic{display:inline-block;width:1.1em;font-weight:700}
+ul.manques li.m-bloque{border-color:var(--no);color:var(--ink)}ul.manques li.m-bloque .ic{color:var(--no)}
+ul.manques li.m-lot,ul.manques li.m-charte{border-color:var(--warn)}ul.manques li.m-lot .ic,ul.manques li.m-charte .ic{color:var(--warn)}
+ul.manques li.m-info{color:var(--muted)}
+ul.manques a{margin-left:6px;white-space:nowrap}
+kbd{font:12px ui-monospace,monospace;background:#2d2a26;border:1px solid #5a534b;border-bottom-width:2px;border-radius:4px;padding:0 4px}

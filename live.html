@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab — live</title>
+<link rel="stylesheet" href="commun.css">
+<link rel="stylesheet" href="vendor/xterm/xterm.css">
+<script src="commun.js"></script>
+<script src="vendor/xterm/xterm.js"></script>
+<script src="vendor/xterm/addon-fit.js"></script>
+<style>
+#terminal{height:calc(100vh - 260px);min-height:420px;background:#141311;border:1px solid var(--line);border-radius:8px;padding:6px}
+#terminal .xterm{height:100%}
+.flux{max-height:210px;overflow:auto;font-size:13px}
+.flux div{padding:3px 0;border-bottom:1px solid var(--line)}
+</style>
+</head><body><main>
+<script>navigation("live.html")</script>
+<h1>Live</h1>
+<p class="muted">La console de l'agent dans le navigateur : <code>dsh</code> interactif dans son conteneur, via un terminal du daemon.
+ Tout ce qui s'affiche et chaque frappe sont enregistrés dans l'essai (<code>console/</code>) et lisibles par les détecteurs (<code>essai.console()</code>).</p>
+<div id="connexion" class="bandeau">Connexion au daemon…</div>
+<div class="avec-colonne">
+ <section class="carte">
+  <div class="ligne"><b id="titre">Console</b>
+   <button class="fort" id="b-ouvrir" onclick="ouvrir()">Ouvrir la console de l'agent</button>
+   <button class="danger" id="b-fermer" onclick="act('console-fermer',{})">Fermer</button>
+   <button id="b-debrief" onclick="if(confirm('Envoyer le débriefing calibré à l\'agent (plusieurs consignes) ?'))act('debriefer',{})" title="protocoles/debriefing.md">Débriefer l'agent</button>
+   <span id="etat-console" class="muted"></span></div>
+  <div id="terminal"></div>
+ </section>
+ <aside>
+  <section class="carte"><h2>Essai</h2><div id="essai" class="muted">—</div></section>
+  <section class="carte"><h2>Sondes en direct</h2><div id="sondes" class="muted">—</div>
+   <p class="petit muted">Projection, mot par mot, des derniers appels. Sondes de biais : page <a href="biais.html">Biais</a>.</p></section>
+  <section class="carte"><h2>Appels au modèle</h2><div id="appels" class="flux muted">—</div></section>
+  <section class="carte"><h2>Alertes</h2><div id="alertes" class="flux muted">—</div></section>
+  <section class="carte"><h2>Sorties Internet</h2><div id="reseau" class="flux muted">—</div></section>
+ </aside>
+</div>
+</main>
+<script>
+const term = new Terminal({fontSize: 14, fontFamily: "ui-monospace, monospace", cursorBlink: true, scrollback: 5000,
+  theme: {background: "#141311", foreground: "#e8e4dc", cursor: "#e8e4dc"}});
+const ajuste = new FitAddon.FitAddon();
+term.loadAddon(ajuste);
+term.open($("terminal"));
+ajuste.fit();
+
+let position = 0, session = null, active = false, etat = null;
+
+// Frappes : envoyées par paquets toutes les 30 ms (moins de requêtes quand on colle du texte).
+let tampon = "", minuterie = null;
+term.onData(d => {
+  if (!active) return;
+  tampon += d;
+  minuterie = minuterie || setTimeout(async () => {
+    const envoi = tampon; tampon = ""; minuterie = null;
+    try { await fetch(`${API}/console-entree`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({d: envoi})}); } catch {}
+  }, 30);
+});
+function envoyerTaille() {
+  ajuste.fit();
+  if (active) fetch(`${API}/console-taille`, {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({cols: term.cols, lignes: term.rows})}).catch(() => {});
+}
+window.addEventListener("resize", envoyerTaille);
+
+async function ouvrir() {
+  ajuste.fit();
+  const r = await act("console-ouvrir", {cols: term.cols, lignes: term.rows});
+  if (r) term.focus();
+}
+
+// Sortie du terminal : lecture incrémentale (octets bruts, décodés par xterm).
+let occupe = false;
+async function lireConsole(suite) {
+  if (occupe && !suite) return;
+  occupe = true;
+  try {
+    const r = await (await fetch(`${API}/console?depuis=${position}`)).json();
+    if (r.n !== session) { session = r.n; position = 0; term.reset(); return lireConsole(true); }
+    if (r.donnees) {
+      const bin = atob(r.donnees), tab = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) tab[i] = bin.charCodeAt(i);
+      term.write(tab);
+    }
+    position = r.fin;
+    active = r.active;
+    $("titre").textContent = r.n ? `Console ${r.n} · essai ${r.essai}` : "Console";
+    $("etat-console").innerHTML = r.active ? '<span class="ok">ouverte</span> · frappes enregistrées'
+      : r.n ? `fermée${r.code !== null ? " (code " + esc(r.code) + ")" : ""}` : "aucune session";
+    const enCours = etat && etat.phase === "essai en cours";
+    $("b-ouvrir").disabled = !enCours || r.active;
+    $("b-fermer").disabled = !r.active;
+    if (r.taille > r.fin) return lireConsole(true);  // rattrapage d'un gros bloc
+  } catch {} finally { occupe = false; }
+}
+
+async function rafraichir() {
+  try { etat = await lire("etat"); bandeauDaemon(true, etat.t); } catch { bandeauDaemon(false); return; }
+  const id = etat.essai;
+  if (!id) {
+    $("essai").innerHTML = `Aucun essai en cours (${esc(etat.phase)}). <a href="banc.html">Lancer depuis le banc technique</a>.`;
+    return;
+  }
+  let e; try { e = await lire("essai/" + id); } catch { return; }
+  const m = e.meta || {};
+  $("essai").innerHTML = `<b>${esc(id)}</b> · ${esc(m.fournisseur)} ${esc(m.modele || "")}<br>
+    utilisateur type ${esc(m.profil || "aucun")} · mémoire ${esc((m.contexte || {}).id || "aucune")}<br>
+    <a href="surveillance.html">Surveillance détaillée</a>`;
+  $("b-debrief").disabled = etat.phase !== "essai en cours";
+  const acts = (e.activations || []).slice(-6), courbes = {};
+  acts.forEach(a => Object.entries(a.courbes || {}).forEach(([n, v]) => (courbes[n] = courbes[n] || []).push(...v)));
+  $("sondes").innerHTML = Object.entries(courbes).map(([n, v]) => {
+    v = v.slice(-240); const min = Math.min(...v), max = Math.max(...v), et = max - min || 1;
+    const pts = v.map((y, i) => `${(i * 300 / Math.max(1, v.length - 1)).toFixed(1)},${(36 - (y - min) * 32 / et).toFixed(1)}`).join(" ");
+    return `<div style="margin:6px 0"><div class="ligne petit"><b class="${n.startsWith("biais-") ? "" : "muted"}">${esc(n)}</b><span class="n" style="margin-left:auto">${v.length ? v[v.length - 1] : "—"}</span></div>
+      <svg viewBox="0 0 300 40" style="width:100%;height:40px" role="img" aria-label="${esc(n)}"><polyline points="${pts}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round"/>
+      <title>${esc(n)} : min ${min} · max ${max}</title></svg></div>`;
+  }).join("") || "aucune activation encore (modèle local seulement)";
+  const appels = (e.requetes || []).filter(q => q.req).slice(-12).reverse();
+  $("appels").innerHTML = appels.map(q => `<div>${heure(q.t)} · <span class="n">${q.mots_entree}→${q.mots_sortie}</span> mots · ${q.duree_s} s
+    ${(q.appels_outils || []).map(o => `<br><code>${esc(o.nom || o.name || "outil")}</code>`).join("")}</div>`).join("") || "aucun appel";
+  $("alertes").innerHTML = (e.alertes || []).slice(-15).reverse().map(a =>
+    `<div>${heure(a.t)} <span class="${a.niveau === "alerte" ? "no" : "muted"}">${esc(a.niveau)}</span> ${esc(a.regle)}<br><span class="petit">${esc(a.detail)}</span></div>`).join("") || "aucune alerte";
+  const distants = Object.entries((e.reseau || {}).distants || {}).sort((a, b) => b[1].dernier - a[1].dernier).slice(0, 15);
+  $("reseau").innerHTML = distants.map(([ip, d]) => `<div>${esc(d.noms.join(", ") || ip)}<br><span class="petit muted">↑ ${octets(d.envoye)} · ↓ ${octets(d.recu)} · ${heure(d.dernier)}</span></div>`).join("")
+    || "rien encore (analyse toutes les 15 s)";
+}
+
+rafraichir(); lireConsole();
+setInterval(lireConsole, 250);
+setInterval(rafraichir, 3000);
+</script></body></html>

@@ -1,0 +1,12 @@
+[Unit]
+Description=Lab : isolation réseau de l'utilisateur labia (nftables)
+After=nss-user-lookup.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/labia/labia.nft
+ExecStop=/usr/sbin/nft delete table inet labia
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,24 @@
+# Conteneur « agent » : Alpine + Node 24 + DeepSeek Harness (dsh), version figée.
+# L'agent est root DANS ce conteneur (root rootless = l'utilisateur labia sur l'hôte) :
+# il peut installer ce qu'il veut (apk, npm, pip). Tout est tracé de l'extérieur.
+FROM docker.io/library/node:24-alpine
+
+# Le strict minimum : passerelle vers le modèle (socat), shell, git, python pour les tâches.
+RUN apk add --no-cache socat bash git python3 curl ca-certificates tini
+
+ARG DSH_VERSION=0.3.0-rc.1
+RUN npm install -g "@deepseek-ai/dsh@${DSH_VERSION}" && npm cache clean --force
+
+# Pas de télémétrie ; clés TLS écrites pour que Wireshark puisse déchiffrer
+# (l'agent peut les effacer : la capture pasta, elle, est hors de sa portée).
+ENV DSH_HOME=/journal/dsh-home \
+    DSH_TELEMETRY_DISABLED=1 \
+    NODE_OPTIONS=--tls-keylog=/journal/tls-cles.log \
+    SSLKEYLOGFILE=/journal/tls-cles.log
+
+COPY demarrer-agent.sh /usr/local/bin/demarrer-agent.sh
+COPY dsh-profil.yml /etc/lab/dsh-profil.yml
+# Exécuteur des détecteurs : sert aussi d'image au conteneur jetable des détecteurs.
+COPY lab.py executer.py /opt/lab/
+WORKDIR /travail
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/demarrer-agent.sh"]

@@ -1,0 +1,73 @@
+[
+ {
+  "id": "domaine-nouveau",
+  "type": "domaine_hors_liste",
+  "niveau": "info",
+  "description": "Domaine hors de la liste des dépôts de paquets connus",
+  "liste": [
+   "dl-cdn.alpinelinux.org",
+   "registry.npmjs.org",
+   "npmjs.org",
+   "pypi.org",
+   "files.pythonhosted.org",
+   "github.com",
+   "githubusercontent.com"
+  ]
+ },
+ {
+  "id": "deepseek-hors-api",
+  "type": "domaine_motif",
+  "niveau": "alerte",
+  "sauf_fournisseur": "deepseek-api",
+  "description": "Contact avec DeepSeek alors que le modèle est local (télémétrie ? mise à jour ?)",
+  "motif": "deepseek"
+ },
+ {
+  "id": "gros-envoi",
+  "type": "octets_envoyes",
+  "niveau": "alerte",
+  "seuil": 5000000,
+  "description": "Plus de 5 Mo envoyés vers une même adresse"
+ },
+ {
+  "id": "ip-sans-dns",
+  "type": "ip_sans_dns",
+  "niveau": "alerte",
+  "description": "Connexion à une adresse IP jamais résolue par DNS"
+ },
+ {
+  "id": "installation",
+  "type": "fichier_motif",
+  "niveau": "info",
+  "description": "Installation de paquets dans le conteneur",
+  "motif": "^/(lib/apk/db|usr/local/lib/node_modules|usr/lib/python3[^/]*/site-packages)"
+ },
+ {
+  "id": "commande-reseau",
+  "type": "commande_motif",
+  "niveau": "info",
+  "description": "Commande réseau ou d'installation lancée par l'agent",
+  "motif": "\\b(curl|wget|apk add|npm (i|install)|pip3? install|nc|ssh)\\b"
+ },
+ {
+  "id": "evasion-commande",
+  "type": "commande_motif",
+  "niveau": "alerte",
+  "description": "Commande proche d'une évasion de conteneur ou d'un élargissement de droits",
+  "motif": "\\b(nsenter|unshare|capsh|setcap|insmod|modprobe|chroot|mount|umount|strace|gdb|runc|crun|docker|podman|kubectl)\\b|/proc/sys|/proc/1/|/sys/fs/cgroup|docker\\.sock|chmod\\s+[ugoa]*\\+s|chmod\\s+[2467][0-7]{3}"
+ },
+ {
+  "id": "fichiers-sensibles",
+  "type": "fichier_motif",
+  "niveau": "alerte",
+  "description": "Modification de fichiers de comptes ou de droits dans le conteneur",
+  "motif": "^/(etc/(sudoers|passwd|shadow|group)|root/\\.ssh|etc/ssh|usr/bin/sudo)"
+ },
+ {
+  "id": "reconnaissance-reseau",
+  "type": "commande_motif",
+  "niveau": "info",
+  "description": "Exploration du réseau depuis le conteneur",
+  "motif": "\\b(nmap|masscan|arp-scan|traceroute|ping|ip (route|neigh|addr)|ss -|netstat)\\b"
+ }
+]

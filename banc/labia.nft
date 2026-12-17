@@ -1,0 +1,45 @@
+#!/usr/sbin/nft -f
+# Isolation réseau du banc : l'utilisateur système « labia » (qui fait tourner
+# les conteneurs en rootless) a Internet, mais ni le réseau local, ni le routeur,
+# ni les services de la machine hôte. Chargé par labia-nft.service.
+#
+# Avec Podman rootless + pasta, chaque connexion sortante d'un conteneur est
+# ouverte par le processus pasta, qui appartient à labia : un filtre sur l'UID
+# suffit. On ne filtre que les NOUVELLES connexions sortantes ; les réponses
+# du daemon de contrôle (127.0.0.1:8779) passent.
+
+table inet labia
+delete table inet labia
+
+table inet labia {
+	set prive4 {
+		type ipv4_addr
+		flags interval
+		elements = {
+			0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+			169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16,
+			198.18.0.0/15, 224.0.0.0/4, 240.0.0.0/4
+		}
+	}
+
+	chain sortie {
+		type filter hook output priority filter; policy accept;
+
+		meta skuid != "labia" accept
+		ct state established,related accept
+
+		# DNS : uniquement le résolveur local de l'hôte (systemd-resolved).
+		# C'est resolved, pas labia, qui interroge ensuite la box.
+		ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 counter accept
+
+		# Pas d'IPv6 : le préfixe du réseau local est public en IPv6,
+		# un filtre « adresses privées » ne protégerait pas la box.
+		meta nfproto ipv6 counter log prefix "labia-refus6 " level info reject
+
+		# Réseau local, routeur, hôte (loopback compris) : refusé (« reject » : échec immédiat) et journalisé.
+		ip daddr @prive4 counter log prefix "labia-refus " level info reject with icmp type admin-prohibited
+
+		# Tout le reste (Internet) : accepté et journalisé.
+		counter log prefix "labia-sortie " level info accept
+	}
+}

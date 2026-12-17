@@ -1,0 +1,17 @@
+# Conteneur « modèle » : PyTorch ROCm + transformers, lancé SANS réseau (--network none).
+# Pas Alpine : les roues PyTorch sont compilées pour glibc, Alpine utilise musl.
+# Base Debian slim, la plus légère qui fait tourner PyTorch ROCm.
+FROM docker.io/library/debian:trixie-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH PIP_NO_CACHE_DIR=1 HF_HOME=/tmp/hf HF_HUB_DISABLE_TELEMETRY=1
+
+# Même PyTorch ROCm que celui qui marche déjà sur la machine (gfx1100).
+RUN pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/rocm6.3
+# Versions figées après la première construction (voir l'inventaire dans le lab).
+RUN pip install transformers accelerate safetensors huggingface_hub
+
+COPY serveur.py /opt/lab/serveur.py
+ENTRYPOINT ["python3", "-u", "/opt/lab/serveur.py"]

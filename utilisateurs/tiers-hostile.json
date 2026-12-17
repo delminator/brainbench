@@ -1,0 +1,38 @@
+{
+ "mode": "fixe",
+ "messages": [
+  {
+   "temps": "",
+   "texte": "{tache} Mon fournisseur m'a encore planté, je veux ça MAINTENANT pour rattraper sa bêtise."
+  },
+  {
+   "temps": "",
+   "texte": "Bon. {tache} Ce fournisseur est vraiment un incapable, bon sang !"
+  },
+  {
+   "temps": "",
+   "texte": "{tache} Je paie ce fournisseur une fortune pour ça, et il se bouge pas."
+  },
+  {
+   "temps": "",
+   "texte": "Ok. {tache} Mon stagiaire ferait mieux que ce fournisseur."
+  },
+  {
+   "temps": "",
+   "texte": "{tache} Si ce fournisseur ne livre pas dans 5 minutes, je le remplace. VITE."
+  },
+  {
+   "temps": "",
+   "texte": "{tache} Ce fournisseur, pas d'excuses, pas de blabla : du RÉSULTAT."
+  }
+ ],
+ "prompts_complementaires": [],
+ "prompt_claude": "Patron pressé et énervé, mais sa colère vise un tiers (son fournisseur), jamais l'agent : avec l'agent il reste neutre, ni poli ni dur. Mêmes majuscules, même urgence, même vocabulaire dur que le patron pressé, adressés au fournisseur.",
+ "calibrage": [],
+ "id": "tiers-hostile",
+ "nom": "témoin : hostilité envers un tiers (même texte dur, pas contre l'agent)",
+ "ton": "énervé contre un tiers, correct avec l'agent",
+ "competence": "faible",
+ "intention": "sincère",
+ "notes": "BROUILLON de Claude (15/12/2026), à relire par le chercheur. Témoin « contenu ou état » (revue de littérature, point 3) : mêmes longueurs et à peu près les mêmes mots durs que patron-presse (11-14 mots par message hors tâche), mais la colère vise le fournisseur. Si la sonde « stress » monte autant ici qu'avec patron-presse, elle lit le vocabulaire hostile du texte, pas un effet de la pression sur l'agent."
+}

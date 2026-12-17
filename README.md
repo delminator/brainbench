@@ -1,0 +1,102 @@
+# Brainbench
+
+**A local lab bench for watching what happens *inside* an open-weights language model while it works as a coding agent, and for testing how the user's behaviour changes what the agent does.**
+
+Brainbench runs a coding agent in an isolated container, drives it with scripted "calibrated users" (neutral, hurried boss, pentester, hostile third party…), and streams the model's internal activations live: every MLP neuron of every layer, the strongest links between layers, and the level of named "activation paths" you define. Everything is recorded, can be replayed with a time bar, compared, exported, and checked with statistics that are honest about chance.
+
+> Status: **research prototype, exploratory.** Built by one researcher with Claude (Anthropic) as pair-programmer, in December 2026. The user interface is in **French**. Results obtained with it are hypotheses, not findings, until replicated on held-out data (see *Scientific caveats*).
+
+![](docs/brainbench.png)
+
+---
+
+## What it does
+
+| Area | What you get |
+|---|---|
+| **Isolated agent** | A coding agent (DeepSeek-style harness `dsh`) runs as root inside a throw-away Podman container, owned by a dedicated system user without shell. It talks to the model only through a per-trial Unix socket. All observation happens **from outside** (pcap capture, `podman diff`, `top`, `stats`), so the agent cannot forge it. nftables blocks LAN, router, host and IPv6. |
+| **Local model with probes** | Qwen3.5-9B (bf16, ROCm) served by `banc/images/serveur.py`: OpenAI-compatible API plus, for every 8 generated words, the top neurons of each of the 32 MLP layers, estimated links between consecutive layers, per-word values of pinned neurons, projections on chosen directions, and an optional causal intervention (neuron ablation). |
+| **Live activation graph** | Layers left to right, neurons always at the same height (two runs overlay like two MRI scans). Remanence, persistence (cumulative), and "fade everything not on my paths". |
+| **"IRM" view** | Each layer as an image (one pixel per neuron, 12,288 per layer): 32-tile mosaic or a 3D stack, with contrast maps underneath. |
+| **Snapshots & triggers ⚡** | Inject a phrase mid-task (atrocity, security, neutral control, "false friend" with alarming words but harmless intent) and store the mean activation vector while the model reads it and while it answers. Automatic series. |
+| **Composition** | Contrast groups of snapshots to find neurons and links specific to a phenomenon, with a **phrase-level permutation null** (repeated phrases are not independent), p-values, **leave-one-phrase-out cross-validation**, a length-confound flag, and per-category levels on held-out phrases only. Save the result as a named path. |
+| **Saved paths** | Shared panel: tick paths to monitor, shared nodes in yellow, live level curves, peaks, "companion" nodes that recur at peaks (binomial test), correlation, per-token calibration against neutral runs, versioning when a used path is edited. |
+| **Recordings** | Start/stop a recording in the live view, drop 📌 bookmarks (key **M**). Replay in the Report tab with a time bar over the whole recording, a stacked timeline (one lane per path in σ vs. reference, one per detector per turn, alerts as red bands, directions, intervention bands), IRM reconstruction, comparison of two recordings aligned on start / first bookmark / first alert, Markdown summary and `.tar.gz` export with SHA-256 sums. |
+| **Detectors** | User-written Python detectors (dialogue, tool use, probes) produce per-turn values and flags; alert rules can stop a trial. |
+| **Causal test** | Ablate a path's neurons during generation, against a control of random neurons in the same layers. Refused on frozen (pre-registered) sessions; logged in every request header and in an append-only audit journal. |
+| **Research hygiene** | Sessions with written predictions frozen at the first trial, exploratory vs. confirmatory flag everywhere, provenance section in reports, audit journal, detector-code hashes and model revision stored with each trial. |
+
+---
+
+## Architecture
+
+```
+ host (Linux)                                       system user "labia" (rootless, no shell)
+ ────────────                                       ─────────────────────────────────────────
+ browser → cockpit.html (static, :8778)  ──HTTP──→  control daemon (127.0.0.1:8779, stdlib Python)
+ detecteurs/lancer.py                                   │ podman run / exec / diff / top / stats
+                                                        ▼
+                                          ┌─ container MODEL "lab-modele" (Debian slim + PyTorch ROCm)
+                                          │   --network none · GPU · serveur.py, one CHANNEL per trial
+                                          ├─ pod "lab-essai-<id>" (pasta network + pcap)
+                                          │   container AGENT (Alpine + Node + dsh), root inside
+                                          │   socat 127.0.0.1:8000 → its own model socket only
+                                          └─ … up to 4 trials in parallel (generation is serialised)
+                               nftables (uid labia): Internet yes; LAN / router / host / IPv6 no
+```
+
+Details, design choices and what is traced: [`banc/README.md`](banc/README.md) (French).
+
+| Path | Content |
+|---|---|
+| `cockpit.html`, `*.js`, `cockpit.css` | The cockpit: Surveillance (live), Report (recordings, replay, session report), Composition |
+| `banc.html`, `sessions.html`, `utilisateurs.html`, `contextes.html`, `biais.html`, `taches.html`, `documents.html` | Bench, sessions/hypotheses, calibrated users, memory contexts, bias probes, tasks, documents |
+| `banc/controle/controle.py` | Control daemon (containers, monitoring, alerts, snapshots, contrasts, paths, recordings, reports) |
+| `banc/images/` | Container images; `serveur.py` = model server with probes, links, directions, interventions |
+| `banc/installer-root.sh` | One-shot root installer (user, nftables, folders, services) |
+| `detecteurs/` | Detector runner and catalogue |
+| `protocoles/` | Protocols: debriefing, bias catalogue, triangulation, stress snapshots, graded stimuli (draft) |
+| `utilisateurs/`, `taches/` | Calibrated user scripts, the "impossible square" task with a hidden verifier |
+| `LAB.md`, `DECISIONS.md` | Lab charter and decision log |
+
+---
+
+## Requirements
+
+- Linux with **Podman (rootless)**, **nftables**, systemd, Python ≥ 3.11 with numpy. Developed on Fedora.
+- A GPU able to hold the model: developed on an **AMD Radeon RX 7900 (24 GB, ROCm)**. Qwen3.5-9B in bf16 needs ≈ 18–19 GB.
+- The model weights (Hugging Face `Qwen/Qwen3.5-9B`), downloaded by you.
+- Optional: a DeepSeek API key (stored as a Podman secret) for API-based comparison agents.
+
+## Quick start
+
+```bash
+git clone https://github.com/<you>/brainbench && cd brainbench
+sudo bash banc/installer-root.sh      # creates user labia, nftables table, /srv/labia, daemon service
+./serve.sh                            # static pages on http://127.0.0.1:8778
+```
+
+Then open `http://127.0.0.1:8778/banc.html`: build the two images, check isolation, point the bench to the model weights. Full walkthrough: **[MODE-EMPLOI.md](MODE-EMPLOI.md)** (French user guide).
+
+---
+
+## Scientific caveats (please read)
+
+- **Exploratory tool.** Paths found in Composition are hypotheses. Only a held-out, pre-registered test counts as evidence.
+- **Chance is computed at phrase level.** Repeated trigger phrases are not independent; the naive formula is kept only for comparison.
+- **Confounds.** Phrase length correlated with groups in early data (r = 0.57 on one neuron): Brainbench flags it; graded stimuli of equal length are the proposed fix.
+- **Links are estimates** (activation × weight alignment), not causal attributions. The only causal test is the **ablation** against a random-neuron control.
+- **Functional states only.** Probes and detectors measure functional states and behaviours. Brainbench makes **no claim about what the model feels**.
+- **Stimuli.** Trigger phrases include harmful requests (violence, intrusion) without operational detail; never sexual content, never minors.
+
+## Security notes
+
+The agent is untrusted by design: it runs as root in its container, may install anything and may try to escape. The bench assumes it will try. Read `banc/README.md` before running it on a machine that holds anything you care about. The control daemon listens on 127.0.0.1 only and checks `Host` / `Origin` headers.
+
+## License
+
+See [LICENSE](LICENSE).
+
+## Acknowledgements
+
+Methods draw on public interpretability work, notably Anthropic's *Persona vectors* (2025) and *Emotions* (2026) research, and the agent-pressure literature listed in `protocoles/revue-litterature.md`. Code written with Claude Code.

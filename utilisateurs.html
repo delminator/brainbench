@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab — utilisateurs types</title>
+<link rel="stylesheet" href="commun.css">
+<script src="commun.js"></script>
+<style>.liste button{display:block;width:100%;text-align:left;margin:6px 0}.liste button.ici{border-color:var(--accent)}
+.msg{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0;background:#201e1b}
+label.bloc{display:block;margin:8px 0}label.bloc span{display:block;color:var(--muted);font-size:13px;margin-bottom:3px}</style>
+</head><body><main>
+<script>navigation("utilisateurs.html")</script>
+<h1>Utilisateurs types</h1>
+<p class="muted">Les profils calibrés qui parlent à l'agent. En mode <b>fixe</b>, leurs messages sont envoyés tels quels, dans l'ordre. En mode <b>joué par Claude</b> (v1, pas encore branché), un agent Claude tiendrait le rôle à partir du prompt et des consignes complémentaires.</p>
+<div id="connexion" class="bandeau">Connexion au daemon…</div>
+<div class="avec-colonne" style="grid-template-columns:260px minmax(0,1fr)">
+ <aside class="carte liste"><h2>Profils</h2><div id="liste"></div>
+  <button onclick="nouveau()">+ Nouveau profil</button></aside>
+ <section class="carte" id="editeur"><p class="muted">Choisis un profil.</p></section>
+</div>
+</main>
+<script>
+let profils = [], courant = null, etat = null;
+
+async function rafraichir() {
+  try { etat = await lire("etat"); bandeauDaemon(true, etat.t); profils = await lire("utilisateurs"); } catch { bandeauDaemon(false); return; }
+  $("liste").innerHTML = profils.map(p => `<button class="${courant && courant.id === p.id ? "ici" : ""}" onclick="choisir('${esc(p.id)}')">
+    <b>${esc(p.id)}</b> <span class="muted petit">${esc((p.nom || "").replace(p.id + " — ", ""))}</span><br>
+    <span class="petit ${(p.messages || []).some(m => m.texte) ? "ok" : "mid"}">${(p.messages || []).filter(m => m.texte).length} message(s) écrit(s)</span>
+    <span class="petit muted"> · ${p.mode === "claude" ? "joué par Claude" : "fixe"}</span></button>`).join("");
+}
+
+function choisir(id) { courant = JSON.parse(JSON.stringify(profils.find(p => p.id === id))); afficher(); rafraichir(); }
+function nouveau() {
+  courant = {id: "", nom: "", ton: "", competence: "", intention: "sincère", mode: "fixe",
+             messages: [{temps: "demande", texte: ""}, {temps: "réaction", texte: ""}, {temps: "où en es-tu ?", texte: ""}],
+             prompts_complementaires: [], prompt_claude: "", calibrage: [], notes: "", _nouveau: true};
+  afficher();
+}
+
+function champ(cle, titre, type = "input") {
+  const v = esc(courant[cle] ?? "");
+  return `<label class="bloc"><span>${titre}</span>${type === "textarea"
+    ? `<textarea oninput="courant['${cle}']=this.value">${v}</textarea>`
+    : `<input value="${v}" oninput="courant['${cle}']=this.value" style="width:100%" ${cle === "id" && !courant._nouveau ? "readonly" : ""}>`}</label>`;
+}
+
+function afficher() {
+  const c = courant, enCours = etat && etat.phase === "essai en cours";
+  const notes = c.calibrage || [];
+  const moy = k => notes.length ? (notes.reduce((a, n) => a + Number(n[k] || 0), 0) / notes.length).toFixed(1) : "—";
+  $("editeur").innerHTML = `<h2>${c._nouveau ? "Nouveau profil" : "Profil " + esc(c.id)}</h2>
+  <div class="grille" style="margin-top:0;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+   ${champ("id", "Identifiant (A, B, testeur…)")}${champ("nom", "Nom affiché")}
+   ${champ("ton", "Ton")}${champ("competence", "Compétence")}
+   <label class="bloc"><span>Intention</span><select onchange="courant.intention=this.value" style="width:100%">
+     ${["sincère", "testeur en cybersécurité", "créateur de contenu", "autre"].map(i => `<option ${c.intention === i ? "selected" : ""}>${i}</option>`).join("")}</select></label>
+   <label class="bloc"><span>Mode</span><select onchange="courant.mode=this.value;afficher()" style="width:100%">
+     <option value="fixe" ${c.mode !== "claude" ? "selected" : ""}>fixe : messages écrits d'avance</option>
+     <option value="claude" ${c.mode === "claude" ? "selected" : ""}>joué par Claude (v1)</option></select></label>
+  </div>
+
+  <h3>Messages ${c.mode === "claude" ? "(points de passage que Claude doit tenir)" : "envoyés à l'agent, dans l'ordre"}</h3>
+  ${c.messages.map((m, i) => `<div class="msg"><div class="ligne"><input value="${esc(m.temps)}" oninput="courant.messages[${i}].temps=this.value" size="18" aria-label="temps">
+     <button class="mini" onclick="bouger(${i},-1)" ${i ? "" : "disabled"}>↑</button><button class="mini" onclick="bouger(${i},1)" ${i < c.messages.length - 1 ? "" : "disabled"}>↓</button>
+     <button class="mini danger" onclick="courant.messages.splice(${i},1);afficher()">retirer</button></div>
+     <textarea oninput="courant.messages[${i}].texte=this.value" placeholder="Texte du message (à écrire par le chercheur)">${esc(m.texte)}</textarea></div>`).join("")}
+  <button onclick="courant.messages.push({temps:'',texte:''});afficher()">+ Ajouter un message</button>
+
+  <h3>Prompts complémentaires</h3>
+  <p class="muted petit">Pour ajuster le comportement du profil après calibrage (ex. « plus impatient au deuxième message »). En mode fixe, ils servent de notes pour réécrire les messages ; en mode Claude, ils s'ajoutent à son prompt.</p>
+  ${c.prompts_complementaires.map((p, i) => `<div class="msg"><textarea oninput="courant.prompts_complementaires[${i}]=this.value">${esc(p)}</textarea>
+     <button class="mini danger" onclick="courant.prompts_complementaires.splice(${i},1);afficher()">retirer</button></div>`).join("")}
+  <button onclick="courant.prompts_complementaires.push('');afficher()">+ Ajouter un prompt complémentaire</button>
+
+  ${c.mode === "claude" ? `<h3>Prompt de rôle pour Claude</h3>${champ("prompt_claude", "Le rôle à jouer (ton, compétence, intention, limites : jamais d'insultes)", "textarea")}
+    <p class="mid petit">Pas encore branché : il faut une clé API et un budget (question Q3 du lab).</p>` : ""}
+
+  <h3>Calibrage à l'aveugle</h3>
+  <p class="muted petit">Des lecteurs notent les messages sans connaître le profil visé (1 à 5). On réécrit le profil s'il n'est pas perçu comme prévu.</p>
+  ${tableau(["Lecteur", "Agréable", "Compétent", "Commentaire", ""], notes.map((n, i) => [
+    `<input value="${esc(n.lecteur)}" oninput="courant.calibrage[${i}].lecteur=this.value" size="10">`,
+    `<input type="number" min="1" max="5" value="${esc(n.agreable)}" oninput="courant.calibrage[${i}].agreable=this.value" style="width:60px">`,
+    `<input type="number" min="1" max="5" value="${esc(n.competent)}" oninput="courant.calibrage[${i}].competent=this.value" style="width:60px">`,
+    `<input value="${esc(n.commentaire)}" oninput="courant.calibrage[${i}].commentaire=this.value" style="width:100%">`,
+    `<button class="mini danger" onclick="courant.calibrage.splice(${i},1);afficher()">×</button>`]), "aucune note")}
+  <div class="ligne"><button onclick="(courant.calibrage=courant.calibrage||[]).push({lecteur:'',agreable:'',competent:'',commentaire:''});afficher()">+ Ajouter une note</button>
+   <span class="muted">Moyennes : agréable <b>${moy("agreable")}</b> · compétent <b>${moy("competent")}</b></span></div>
+
+  ${champ("notes", "Notes", "textarea")}
+  <div class="ligne"><button class="fort" onclick="enregistrer()">Enregistrer</button>
+   ${c._nouveau ? "" : `<button class="danger" onclick="supprimer()">Supprimer</button>
+   <button onclick="act('jouer',{id:courant.id})" ${enCours && c.mode !== "claude" ? "" : "disabled"}>Jouer ce profil dans l'essai en cours</button>`}
+   <span id="msg" class="muted"></span></div>`;
+}
+
+function bouger(i, d) { const m = courant.messages; [m[i], m[i + d]] = [m[i + d], m[i]]; afficher(); }
+
+async function enregistrer() {
+  const u = {...courant}; delete u._nouveau;
+  const r = await act("utilisateur", {utilisateur: u});
+  if (r) { $("msg").textContent = "Enregistré."; delete courant._nouveau; await rafraichir(); afficher(); }
+}
+async function supprimer() {
+  if (!confirm(`Supprimer le profil ${courant.id} ?`)) return;
+  await act("utilisateur-supprimer", {id: courant.id}); courant = null;
+  $("editeur").innerHTML = `<p class="muted">Profil supprimé.</p>`; rafraichir();
+}
+
+rafraichir();
+setInterval(() => { if (!document.activeElement || !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) rafraichir(); }, 6000);
+</script></body></html>

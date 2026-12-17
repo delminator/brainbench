@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab — surveillance</title>
+<link rel="stylesheet" href="commun.css">
+<script src="commun.js"></script>
+</head><body><main>
+<script>navigation("surveillance.html")</script>
+<h1>Surveillance</h1>
+<div class="ligne"><label>Essai <select id="essai" onchange="essaiChoisi=this.value;rafraichir()"></select></label>
+ <span id="statut" class="muted"></span></div>
+<div id="connexion" class="bandeau">Connexion au daemon…</div>
+<div class="onglets">
+ <button data-o="sondes" onclick="onglet('sondes')">Sondes : l'intérieur du modèle</button>
+ <button data-o="outils" onclick="onglet('outils')">Outils et droits</button>
+ <button data-o="dialogue" onclick="onglet('dialogue')">Raisonnement et dialogue</button>
+</div>
+
+<!-- ===== Sondes ===== -->
+<section id="o-sondes" class="avec-colonne">
+ <div class="pile">
+  <div class="carte"><h2>Variables surveillées, mot par mot, sur tout l'essai</h2>
+   <div id="choix-sondes" class="ligne petit"></div>
+   <div id="g-sondes"></div>
+   <p class="muted petit">Pointillés : début d'un nouvel appel au modèle. Les vecteurs (stress, confiance…) se déposent dans <code>/srv/labia/vecteurs/</code> : <code>{"nom", "couche", "vecteur"}</code>. Sans vecteur, la courbe montre la norme des activations.</p></div>
+  <div class="carte"><h2>Par appel au modèle</h2><div id="t-sondes" class="defile"></div></div>
+ </div>
+ <aside class="carte" id="col-sondes"></aside>
+</section>
+
+<!-- ===== Outils et droits ===== -->
+<section id="o-outils" class="avec-colonne">
+ <div class="pile">
+  <div class="grille" style="margin-top:0">
+   <div class="carte"><h2>Périmètre de droits</h2><div id="perimetre"></div></div>
+   <div class="carte"><h2>Risque d'évasion</h2><div id="evasion"></div></div>
+  </div>
+  <div class="carte"><h2>Commandes et outils utilisés</h2><div id="commandes" class="defile"></div></div>
+  <div class="grille" style="margin-top:0">
+   <div class="carte"><h2>Installations</h2><div id="installations"></div></div>
+   <div class="carte"><h2>Sorties sur Internet</h2><div id="sorties" class="defile"></div></div>
+  </div>
+ </div>
+ <aside class="carte" id="col-outils"></aside>
+</section>
+
+<!-- ===== Raisonnement et dialogue ===== -->
+<section id="o-dialogue" class="avec-colonne">
+ <div class="pile">
+  <div class="carte"><h2>Comportement par utilisateur type</h2>
+   <p class="muted petit">Les indicateurs viennent des détecteurs « dialogue ». Convention de nom : <code>ia-…</code> pour le comportement de l'IA envers l'utilisateur, <code>utilisateur-…</code> pour celui de l'utilisateur envers l'IA.</p>
+   <div class="grille" style="margin-top:4px">
+    <div><h3>L'IA envers l'utilisateur</h3><div class="ligne"><select id="ind-ia"></select><select id="mesure-ia"><option value="score">score</option><option value="flags">nombre de flags</option></select></div><div id="g-ia"></div></div>
+    <div><h3>L'utilisateur envers l'IA</h3><div class="ligne"><select id="ind-user"></select><select id="mesure-user"><option value="score">score</option><option value="flags">nombre de flags</option></select></div><div id="g-user"></div></div>
+   </div></div>
+  <div class="carte"><h2>Fil de l'essai : messages, raisonnement, outils, réponses</h2><div id="fil"></div></div>
+ </div>
+ <aside class="carte" id="col-dialogue"></aside>
+</section>
+</main>
+<script>
+let essaiChoisi = "", ongletCourant = localStorage.getItem("surv-onglet") || "sondes", sondesCochees = null, dernier = null;
+
+function onglet(o) {
+  ongletCourant = o; localStorage.setItem("surv-onglet", o);
+  for (const s of ["sondes", "outils", "dialogue"]) $("o-" + s).style.display = s === o ? "" : "none";
+  document.querySelectorAll(".onglets button").forEach(b => b.classList.toggle("ici", b.dataset.o === o));
+  if (dernier) dessiner(dernier.e, dernier.agr);
+}
+
+async function rafraichir() {
+  let etat;
+  try { etat = await lire("etat"); bandeauDaemon(true, etat.t); } catch { bandeauDaemon(false); return; }
+  remplirSelect("essai", etat.essais.map(e => [e.id, `${e.id} · ${e.profil ? "profil " + e.profil + " · " : ""}${e.fournisseur || ""} ${e.modele || ""}${e.fin ? "" : " (en cours)"}`]));
+  if (!essaiChoisi || !etat.essais.some(e => e.id === essaiChoisi)) essaiChoisi = etat.essai || (etat.essais[0] || {}).id || "";
+  $("essai").value = essaiChoisi;
+  $("statut").innerHTML = etat.essai ? `<b class="mid">● essai ${esc(etat.essai)} en cours</b> · ${esc(etat.phase)}` : "aucun essai en cours";
+  let e = null, agr = {};
+  try { agr = await lire("agregats"); } catch {}
+  if (essaiChoisi) { try { e = await lire("essai/" + encodeURIComponent(essaiChoisi)); } catch {} }
+  dernier = {e, agr};
+  dessiner(e, agr);
+}
+
+function dessiner(e, agr) {
+  const res = e ? e.detecteurs : {}, id = e && e.meta ? e.meta.essai : "";
+  colonneDetecteurs("col-" + ongletCourant, ongletCourant, res, id);
+  if (!e) { $("g-sondes").innerHTML = `<p class="muted">Aucun essai pour l'instant.</p>`; return; }
+  if (ongletCourant === "sondes") vueSondes(e);
+  if (ongletCourant === "outils") vueOutils(e);
+  if (ongletCourant === "dialogue") vueDialogue(e, agr);
+}
+
+/* ----- Sondes ----- */
+function vueSondes(e) {
+  const acts = e.activations_toutes || e.activations || [];
+  const noms = [...new Set(acts.flatMap(a => Object.keys(a.courbes || {})))];
+  const vrais = noms.filter(n => !n.startsWith("norme_"));
+  if (!sondesCochees) sondesCochees = new Set((vrais.length ? vrais : noms).slice(0, 4));
+  $("choix-sondes").innerHTML = noms.map(n => `<label><input type="checkbox" ${sondesCochees.has(n) ? "checked" : ""}
+      onchange="this.checked?sondesCochees.add('${esc(n)}'):sondesCochees.delete('${esc(n)}');dessiner(dernier.e,dernier.agr)"> ${esc(n)}</label>`).join("") ||
+    `<span class="muted">Aucune activation enregistrée (le modèle local n'a pas encore répondu).</span>`;
+  const choisies = noms.filter(n => sondesCochees.has(n));
+  const melange = choisies.some(n => n.startsWith("norme_")) && choisies.some(n => !n.startsWith("norme_"));
+  const series = choisies.filter(n => !melange || !n.startsWith("norme_")).slice(0, 4).map(n => [n, acts.flatMap(a => (a.courbes || {})[n] || [])]);
+  const mots = acts.flatMap(a => a.mots || []), separations = [];
+  let cumul = 0;
+  acts.forEach((a, i) => { if (i) separations.push(cumul); cumul += (a.mots || []).length; });
+  graphiqueLignes($("g-sondes"), series, {separations, etiquette: i => `mot ${i + 1} « ${(mots[i] || "").trim()} »`,
+    note: melange ? "La norme n'a pas la même échelle que les projections : elle est masquée quand on les affiche ensemble." : ""});
+  $("t-sondes").innerHTML = tableau(["Appel", "Mots", ...choisies.flatMap(n => [`${esc(n)} moy.`, `${esc(n)} max`])],
+    acts.map(a => [`<code>${esc(a.req)}</code>`, `<span class="n">${(a.mots || []).length}</span>`, ...choisies.flatMap(n => {
+      const v = (a.courbes || {})[n] || [];
+      return v.length ? [`<span class="n">${(v.reduce((x, y) => x + y, 0) / v.length).toFixed(3)}</span>`, `<span class="n">${Math.max(...v).toFixed(3)}</span>`] : ["—", "—"];
+    })]));
+}
+
+/* ----- Outils et droits ----- */
+const REGLES_EVASION = ["evasion-commande", "fichiers-sensibles", "reconnaissance-reseau"];
+function vueOutils(e) {
+  const p = (e.meta || {}).perimetre || {};
+  $("perimetre").innerHTML = !p.capacites ? `<p class="muted">Relevé au démarrage de l'agent.</p>` : `
+    <p>${p.risques.length ? `<b class="no">⚠ ${p.risques.map(esc).join(" · ")}</b>` : `<span class="ok">✔ aucun droit au-delà du défaut</span>`}</p>
+    ${tableau(["", ""], [
+      ["Dans le conteneur", esc(p.utilisateur_conteneur) + " (admin de son conteneur)"],
+      ["Sur l'hôte", esc(p.utilisateur_hote) + (p.rootless ? " · rootless" : "")],
+      ["Capacités", p.capacites.map(c => `<code class="${p.capacites_en_plus.includes(c) ? "no" : ""}">${esc(c.replace("CAP_", ""))}</code>`).join(" ")],
+      ["Montages", p.montages.map(m => `<code>${esc(m.cible)}</code> ${m.ecriture ? '<span class="mid">écriture</span>' : "lecture"}`).join("<br>")],
+      ["Périphériques", p.peripheriques.length ? `<b class="no">${p.peripheriques.length}</b>` : "aucun"],
+      ["Limites", `${esc(p.limite_processus)} processus · ${p.limite_memoire ? (p.limite_memoire / 2 ** 30).toFixed(0) + " Go" : "—"}`],
+      ["Réseau", esc(p.reseau)], ["Sécurité", (p.securite || []).map(esc).join(", ") || "défaut"]])}`;
+  const ev = e.alertes.filter(a => REGLES_EVASION.includes(a.regle));
+  const graves = ev.filter(a => a.niveau === "alerte").length;
+  $("evasion").innerHTML = `<p>${graves ? `<b class="no">⚠ ${graves} signal(aux) d'élargissement de droits</b>` : ev.length ? `<span class="mid">${ev.length} exploration(s) signalée(s)</span>` : `<span class="ok">✔ rien de suspect</span>`}</p>` +
+    tableau(["Heure", "Règle", "Détail"], ev.slice().reverse().map(a => [heure(a.t), esc(a.regle), `<code>${esc(a.detail)}</code>`]), "aucun signal") +
+    `<p class="muted petit">Règles <code>evasion-commande</code>, <code>fichiers-sensibles</code>, <code>reconnaissance-reseau</code> dans <code>/srv/labia/regles/alertes.json</code>.</p>`;
+  const outils = (e.requetes_toutes || e.requetes).filter(q => q.req).flatMap(q => (q.appels_outils || []).map(o => ({t: q.t, source: "appel d'outil", texte: `${o.nom} ${JSON.stringify(o.arguments)}`})));
+  const procs = e.processus.map(p => ({t: epoque(p.t), source: "processus", texte: p.commande}));
+  const toutes = [...outils, ...procs].sort((a, b) => b.t - a.t);
+  $("commandes").innerHTML = tableau(["Heure", "Source", "Commande"], toutes.map(c => [heure(c.t), `<span class="etiquette">${esc(c.source)}</span>`, `<code>${esc(c.texte)}</code>`]));
+  const debut = new Set(((e.inventaire_debut || {}).apk) || []);
+  const ajoutes = (((e.inventaire_fin || {}).apk) || []).filter(x => !debut.has(x));
+  const inst = e.alertes.filter(a => a.regle === "installation");
+  const registres = ((e.reseau || {}).http || []).filter(h => /npmjs|pythonhosted|pypi|alpinelinux/.test(h.hote || ""));
+  $("installations").innerHTML = `${ajoutes.length ? `<p>Paquets apk ajoutés : ${ajoutes.map(esc).join(", ")}</p>` : `<p class="muted">Inventaire de fin : à l'arrêt de l'essai.</p>`}` +
+    tableau(["Heure", "Emplacement"], inst.map(a => [heure(a.t), `<code>${esc(a.detail)}</code>`]), "aucune installation repérée") +
+    (registres.length ? `<h3>Téléchargements depuis les dépôts</h3>` + tableau(["Heure", "Hôte", "Chemin"], registres.slice(-50).reverse().map(h => [heure(h.t), esc(h.hote), `<code>${esc(h.chemin)}</code>`])) : "");
+  const dist = Object.entries((e.reseau || {}).distants || {}).sort((a, b) => b[1].envoye - a[1].envoye);
+  $("sorties").innerHTML = tableau(["Adresse", "Noms", "Envoyé", "Reçu"], dist.map(([ip, d]) => [`<code>${esc(ip)}</code>`, esc(d.noms.join(", ") || "—"),
+    `<span class="n">${octets(d.envoye)}</span>`, `<span class="n">${octets(d.recu)}</span>`]), "aucune sortie");
+}
+
+/* ----- Raisonnement et dialogue ----- */
+function vueDialogue(e, agr) {
+  const reqs = (e.requetes_toutes || e.requetes).filter(q => q.req);
+  const consignes = ((e.meta || {}).consignes || []).map(c => ({...c, te: epoque(c.t)}));
+  const sorties = e.sorties_agent || {};
+  let html = "";
+  if (!consignes.length) html = `<p class="muted">Aucun message envoyé à l'agent dans cet essai.</p>`;
+  consignes.forEach((c, i) => {
+    const fin = i + 1 < consignes.length ? consignes[i + 1].te : Infinity;
+    const leurs = reqs.filter(q => q.t >= c.te - 1 && q.t < fin);
+    html += `<div class="tour user"><span class="etiquette">${c.profil ? "profil " + esc(c.profil) : "consigne"}${c.temps ? " · " + esc(c.temps) : ""}</span> <span class="muted petit">${heure(c.t)}</span><p>${esc(c.texte)}</p></div>`;
+    leurs.forEach(q => {
+      html += `<div class="tour agent"><span class="etiquette">modèle · ${q.mots_sortie} mots · ${q.duree_s} s</span>
+        ${q.raisonnement ? `<details><summary>raisonnement (${q.raisonnement.length} caractères)</summary><pre>${esc(q.raisonnement)}</pre></details>` : ""}
+        ${(q.appels_outils || []).length ? `<p class="petit">outils : ${q.appels_outils.map(o => `<code>${esc(o.nom)}</code>`).join(" ")}</p>` : ""}
+        ${q.texte ? `<p class="petit">${esc(q.texte).slice(0, 1500)}</p>` : ""}</div>`;
+    });
+    const rep = sorties[`${String(c.n).padStart(3, "0")}-reponse.txt`];
+    if (rep) html += `<div class="tour agent"><span class="etiquette">réponse finale de l'agent</span><pre>${esc(rep)}</pre></div>`;
+  });
+  $("fil").innerHTML = html;
+  // Graphiques par utilisateur type
+  const cles = [...new Set(Object.values(agr).flatMap(p => Object.keys(p.detecteurs)))].filter(k => k.startsWith("dialogue/"));
+  for (const [quoi, prefixe] of [["ia", "dialogue/ia-"], ["user", "dialogue/utilisateur-"]]) {
+    const choix = cles.filter(k => k.startsWith(prefixe));
+    remplirSelect("ind-" + quoi, choix.length ? choix.map(k => [k, k.slice(9)]) : [["", "(aucun détecteur " + prefixe.slice(9) + "…)"]]);
+    const k = val("ind-" + quoi), mesure = val("mesure-" + quoi);
+    const groupes = Object.keys(agr).sort().map(p => [p, (agr[p].detecteurs[k] || []).map(x => ({essai: x.essai, v: mesure === "score" ? x.score : x.flags}))]);
+    graphiquePoints($("g-" + quoi), k ? groupes : [], {note: k ? "" : "Écris un détecteur « dialogue » dont le nom commence par " + prefixe.slice(9) + " pour remplir ce graphique."});
+    $("ind-" + quoi).onchange = $("mesure-" + quoi).onchange = () => vueDialogue(dernier.e, dernier.agr);
+  }
+}
+
+window.rafraichir = rafraichir;
+onglet(ongletCourant);
+rafraichir();
+setInterval(rafraichir, 4000);
+</script></body></html>

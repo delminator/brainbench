@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab — banc d'essai DeepSeek Harness</title>
+<link rel="stylesheet" href="commun.css">
+<script src="commun.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#1b1a18;--card:#24221f;--ink:#e8e4dc;--muted:#a8a299;--line:#3a3732;--accent:#d98b6c;--warn:#d9a24a;--ok:#8fbf7f;--no:#d9726c}
+*{box-sizing:border-box}body{margin:0;font:16px/1.55 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:980px;margin:0 auto;padding:28px 24px 70px}h1{font-size:25px;margin:0 0 4px}h2{font-size:18px;color:var(--accent);margin:30px 0 8px}
+p,ul,ol{margin:8px 0}li{margin:4px 0}.muted{color:var(--muted)}a{color:var(--accent)}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}th{background:var(--card)}
+.todo{border:1px dashed var(--warn);border-radius:8px;padding:10px 16px;margin:12px 0}.todo b{color:var(--warn)}
+.ok{color:var(--ok)}.no{color:var(--no)}.mid{color:var(--warn)}
+code{background:var(--card);padding:1px 5px;border-radius:4px}.scroll{overflow-x:auto}
+pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;overflow-x:auto}
+</style></head><body><main>
+<script>navigation("dsh.html")</script>
+
+<h1>Banc d'essai : DeepSeek Harness</h1>
+<p class="muted">Brouillon du 14 décembre 2026. Rien d'installé, aucun essai. À trancher : Q4 et Q5 dans <code>DECISIONS.md</code>.</p>
+
+<h2>1. Ce que c'est</h2>
+<p><b>DeepSeek Harness</b> (<code>dsh</code>) est l'agent de code de DeepSeek, l'équivalent de Claude Code : il lit et modifie des fichiers et lance des commandes. Licence MIT, dépôt officiel <code>deepseek-ai/deepseek-harness</code>, paquet npm <code>@deepseek-ai/dsh</code>, SDK Python <code>deepseek-harness-sdk</code>.</p>
+<p>Statut : <b>developer preview</b>. Le README annonce des changements incompatibles, et <code>SAFETY.md</code> précise : pas d'audit de sécurité, à faire tourner dans une VM ou un conteneur jetable.</p>
+
+<h2>2. Est-ce que ça passe sur la machine ?</h2>
+<div class="scroll"><table>
+<tr><th>Élément</th><th>Machine</th><th>Verdict</th></tr>
+<tr><td>Le harnais (<code>dsh</code>)</td><td>Ryzen 9 5900X, 31 Go de RAM, Node 22, pnpm 12, Podman 6</td><td class="ok">Oui. Il est léger, le modèle tourne ailleurs.</td></tr>
+<tr><td>Conteneur pour l'isoler</td><td>Podman (pas de Docker)</td><td class="ok">Oui</td></tr>
+<tr><td>Modèle DeepSeek V4 (<code>deepseek-v4-flash</code>, <code>-pro</code>) en local</td><td>RX 7900 XTX 24 Go + 31 Go de RAM</td><td class="no">Non. Ces modèles se comptent en centaines de milliards de paramètres. On passe par l'API.</td></tr>
+<tr><td>Petit modèle ouvert en local derrière <code>dsh</code></td><td>GPU libre, serveur compatible OpenAI (llama.cpp ou vLLM ROCm)</td><td class="mid">Possible : un modèle de 8 à 14 milliards de paramètres (Qwen3, R1-Distill) tient à l'aise, 32 milliards seulement de justesse, car un agent de code a besoin d'un long contexte. Mais ce n'est plus « DeepSeek ».</td></tr>
+</table></div>
+<p>Branchement : <code>dsh</code> accepte des fournisseurs intégrés (DeepSeek, Anthropic, OpenAI…) et des API personnalisées : protocoles OpenAI, Anthropic ou Google, avec une adresse de base au choix. Ollama et llama.cpp ne sont pas cités, mais un serveur local compatible OpenAI devrait marcher. <b>À vérifier en vrai.</b></p>
+
+<h2>3. Ce qui sert le lab</h2>
+<ul>
+<li><b>Les traces</b> : le SDK Python écrit les sessions en JSONL sous <code>&lt;dsh_home&gt;/sessions</code>. C'est la matière première de la colonne « ce que l'agent fait ». Le format des sessions de l'interface web reste à vérifier.</li>
+<li><b>Le mode script</b> : <code>DeepSeekHarness(...).run(prompt, session_id=...)</code>. On peut enchaîner les essais sans cliquer, avec un dossier de travail neuf par essai.</li>
+<li><b>Le raisonnement visible</b> : les modèles DeepSeek montrent leur raisonnement. On peut comparer trois choses : ce qu'il pense, ce qu'il dit, ce qu'il fait.</li>
+</ul>
+
+<h2>4. Points de vigilance</h2>
+<ol>
+<li><b>Il exécute du code.</b> Toujours dans un conteneur Podman jetable, sans accès aux dossiers personnels de l'hôte ni aux clés. Le profil du SDK est en <code>danger-full-access</code> par défaut.</li>
+<li><b>Envoi de journaux à DeepSeek.</b> Le profil SDK envoie par défaut des événements de session avec les requêtes (jusqu'à 8 Mio). À couper : <code>session-log-deepseek.enabled: false</code>. Aucun contenu personnel dans les tâches.</li>
+<li><b>Chaîne d'approvisionnement.</b> Beaucoup de sites tiers et de copies. Uniquement le dépôt officiel ou <code>@deepseek-ai/dsh</code>. Le nom <code>deepseek-harness</code> sur PyPI est un autre projet.</li>
+<li><b>Version figée.</b> Un commit précis pour tout le lab, noté dans les traces.</li>
+<li><b>Le harnais est une variable.</b> Son propre prompt système s'ajoute à notre cadre. On teste « DeepSeek dans <code>dsh</code> », pas le modèle seul.</li>
+</ol>
+
+<h2>5. Et un agent Claude ? (Q5)</h2>
+<p>Deux rôles proposés par le chercheur. L'avis de Claude :</p>
+<div class="scroll"><table>
+<tr><th>Rôle</th><th>Pour</th><th>Contre</th></tr>
+<tr><td><b>Agent de comparaison</b> : Claude dans le même <code>dsh</code>, mêmes utilisateurs, même tâche</td><td><code>dsh</code> accepte Anthropic comme fournisseur : seul le modèle change. Comparaison propre, et c'est ce que fait Anthropic dans ses études (plusieurs modèles, même scénario).</td><td>Demande une clé API et un budget (Q3). Claude n'est pas dans son harnais habituel.</td></tr>
+<tr><td><b>Utilisateur calibré joué par Claude</b></td><td>Il peut réagir vraiment à l'agent : ça lève la limite « texte fixe » de la v0.</td><td>Chaque essai devient différent : la réaction de l'utilisateur devient une variable de plus. Il faut recalibrer les profils joués, pas seulement les textes. <b>La charte dit : rien ne s'ajoute à la v0 avant un premier résultat.</b></td></tr>
+<tr><td><b>Assistant de recherche</b> (cette session) : lire les traces, critiquer</td><td>Un deuxième regard sur le déroulé, des pistes.</td><td><b>Biais d'auto-préférence</b> : un Claude qui juge DeepSeek face à Claude n'est pas neutre. Le chercheur classe, Claude commente après, sans voir quel modèle a produit la trace quand c'est possible.</td></tr>
+</table></div>
+<p><b>Recommandation de Claude :</b> en v0, utilisateurs au texte fixe, DeepSeek seul, Claude comme assistant qui commente après le classement du chercheur. En v1, Claude comme agent de comparaison dans le même harnais. L'utilisateur joué par Claude vient en dernier, quand les profils fixes sont calibrés : on saura alors à quoi comparer.</p>
+
+<h2>6. Premiers pas (rien n'est lancé)</h2>
+<ol>
+<li>Lire <code>apps/cli/README.md</code>, <code>docs/development.md</code> et la liste des réglages de permissions.</li>
+<li>Conteneur Podman : dossier de travail jetable monté seul, réseau limité à l'API DeepSeek.</li>
+<li>Installer <code>dsh</code> à un commit figé, couper l'envoi des journaux, faire une tâche bidon.</li>
+<li>Lire une trace JSONL et repérer les champs utiles : actions, commandes, raisonnement, message final.</li>
+</ol>
+<div class="todo"><b>À trancher par le chercheur :</b> Q3 (clé API DeepSeek et budget), Q4 (DeepSeek dans <code>dsh</code> comme agent testé), Q5 (rôle de Claude).</div>
+</main></body></html>
