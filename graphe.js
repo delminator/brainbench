@@ -184,9 +184,9 @@ function dessinerGraphe() {
     const T = chronologie(), barre = $("g-defil-barre"); barre.max = Math.max(0, T.pas.length - 1); if (document.activeElement !== barre) barre.value = T.ici;
     poser("g-defil-info", a ? `requête ${(ENR.relu.k || 0) + 1}/${ENR.relu.meta.requetes.length} · pas ${T.ici + 1}/${T.pas.length} (${a.k + 1}/${RES.pas.length} dans la requête) · mots ${a.p.i + 1}–${a.p.i + a.p.n} · « ${esc(RES.mots.slice(a.p.i, a.p.i + a.p.n).join("").trim().slice(0, 40))} »` : "");
   }
-  const iv = RES.intervention && RES.intervention.actif ? RES.intervention : null;
+  const iv = relu ? a?.p.iv : RES.intervention && RES.intervention.actif ? RES.intervention : null;   // relecture : celle du pas affiché
   if ($("g-iv")) $("g-iv").remove();
-  if (iv) $("g-temps").insertAdjacentHTML("afterend", `<span id="g-iv" class="g-iv" title="${esc(JSON.stringify({id: iv.id, neurones: (iv.neurones || []).length, portee: iv.portee}))}">⚠ intervention « ${esc(iv.id || "")} » (${(iv.neurones || []).length} neurones${iv.neurones?.[0]?.mode === "fixer" ? " fixés" : " à zéro"})</span>`);
+  if (iv) $("g-temps").insertAdjacentHTML("afterend", `<span id="g-iv" class="g-iv" title="${esc(JSON.stringify({id: iv.id, neurones: (iv.neurones || []).length, portee: iv.portee}))}">⚠ intervention « ${esc(iv.id || "")} » (${(iv.neurones || []).length} neurones${{fixer: " fixés", regler: " réglés"}[iv.neurones?.[0]?.mode] || " à zéro"})</span>`);
   poser("g-temps", relu ? `<b class="mid">relecture</b> · pas ${a ? a.k + 1 : 0}/${RES.pas.length} <span class="muted">(glisse sur les courbes)</span>`
     : G.mode === "direct" ? `<b class="ok">● direct</b>` : "");
   const pr = $("g-present"); if (pr) pr.onclick = () => { G.curseur = null; dessinerGraphe(); };
@@ -344,8 +344,9 @@ function htmlCourbesFiltres() {
   // Directions projetées en direct (contraste ou chemin) : une bande chacune
   const idsDir = [...new Set(T.pas.flatMap(s => Object.keys(s.p.dirs || {})))];
   for (const id of idsDir) { lanes.push({type: "dir", id, y, h: 34}); y += 38; }
-  // Requêtes sous intervention (ablation) : bande hachurée en haut
-  const sousIv = T.debuts.map((g, k) => (typeof ENR !== "undefined" && ENR.relu ? ENR.relu.reqs?.[k]?.intervention : RES.intervention)?.actif ? k : -1).filter(k => k >= 0);
+  // Pas sous intervention (ablation ou réglage d'un chemin) : bande en haut, par suites de pas
+  const sousIv = [];
+  T.pas.forEach((s, g) => { if (!s.p.iv) return; const d = sousIv[sousIv.length - 1]; if (d && d[1] === g - 1 && d[2] === s.p.iv.id) d[1] = g; else sousIv.push([g, g, s.p.iv.id]); });
   const H = y + 6;
   let svg = "";
   // débuts de requête
@@ -398,7 +399,7 @@ function htmlCourbesFiltres() {
       svg += `<text x="4" y="${ln.y + 15}" class="gc-t" fill="#d9a43a">${esc((ln.d.nom_affiche || ln.k).slice(0, 24))}</text>`;
     }
   }
-  for (const k of sousIv) { const g0 = T.debuts[k], g1 = (T.debuts[k + 1] ?? N) - 1; svg += `<rect x="${X(g0) - BW / 2}" y="12" width="${X(g1) - X(g0) + BW}" height="4" fill="#c86dd7"><title>intervention (ablation) active pendant la requête ${k + 1}</title></rect>`; }
+  for (const [g0, g1, id] of sousIv) { svg += `<rect x="${X(g0) - BW / 2}" y="12" width="${X(g1) - X(g0) + BW}" height="4" fill="#c86dd7"><title>intervention « ${esc(id || "")} » active, pas ${g0 + 1} à ${g1 + 1}</title></rect>`; }
   svg += `<line x1="${X(T.ici)}" x2="${X(T.ici)}" y1="12" y2="${H}" stroke="#e8e4dc" stroke-width="1.5"/>`;
   return `${filtres}
     <svg class="gc-tl" viewBox="0 0 ${L} ${H}" style="height:${H}px" preserveAspectRatio="none" role="img" aria-label="Chronologie : chemins et détecteurs, pas par pas">${svg}</svg>

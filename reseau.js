@@ -75,7 +75,8 @@ async function boucleReseau() {
       RES.mots.push(...l.mots);
       (l.normes || []).forEach((v, c) => { if (RES.normes[c]) RES.normes[c].push(...(v.length ? v : l.mots.map(() => null))); });
       for (const [n, v] of Object.entries(l.courbes || {})) (RES.courbes[n] = RES.courbes[n] || []).push(...v);
-      if (l.neurones && l.neurones.length) RES.pas.push(pasDeLigne(l));
+      if (l.neurones && l.neurones.length) RES.pas.push(pasDeLigne(l, RES.intervention));
+      if (l.intervention) RES.intervention = l.intervention;   // vaut à partir du mot suivant
       if (l.liens_lecture && !RES.liensLecture) RES.liensLecture = l.liens_lecture;
       if (l.epingles) for (const [k, v] of Object.entries(l.epingles.valeurs || {})) {
         const t = RES.ep[k] = RES.ep[k] || [];
@@ -339,10 +340,11 @@ if (typeof C !== "undefined" && C.session && $("c-reseau")) {
 
 /* Un pas du flux du modèle : neurones les plus actifs, liens (top global + liens entre neurones épinglés, pour juger les
    liens des chemins sur les mêmes neurones que leurs nœuds), projection des directions (max sur les mots du pas). */
-function pasDeLigne(l) {
+// iv : intervention en vigueur pendant ce pas (un réglage peut changer en pleine réponse : champ « intervention » des lignes)
+function pasDeLigne(l, iv) {
   const liens = [...(l.liens || [])], vus = new Set(liens.map(x => x[0] + "/" + x[1] + "/" + x[2]));
   for (const x of l.liens_epingles || []) if (!vus.has(x[0] + "/" + x[1] + "/" + x[2])) { liens.push(x); vus.add(x[0] + "/" + x[1] + "/" + x[2]); }
   const dirs = {};
   for (const [id, v] of Object.entries(l.directions || {})) { const ok = (v || []).filter(y => y != null); if (ok.length) dirs[id] = Math.max(...ok); }
-  return {i: l.i, n: l.mots.length, top: l.neurones, liens, atlas: l.atlas || null, t: l.t || 0, dirs};
+  return {i: l.i, n: l.mots.length, top: l.neurones, liens, atlas: l.atlas || null, t: l.t || 0, dirs, iv: iv && iv.actif ? iv : null};
 }

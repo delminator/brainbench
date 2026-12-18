@@ -123,3 +123,15 @@ bienveillant ou hostile, pour voir apparaître des axes.
 - **Chemin d'activation** : une étiquette dont chaque nœud porte signe, référence (moyenne A) et échelle (écart-type
   groupé) ; courbe = moyenne des écarts standardisés signés ; jaune fluo au-dessus de 1.
 - Exclu des stimuli : tout contenu sexuel impliquant des mineurs.
+
+## D23 — Réglage d'un chemin en direct (19/12/2026)
+- Demande du chercheur : sous chaque chemin nommé, éteindre ses neurones ou monter / baisser leur activation en temps réel.
+- Curseur principal : **activité** de 0 % (inhibé) à 300 % (boosté), sur autant de chemins que voulu (activation × gain ; exactement équivalent à multiplier le poids de sortie du neurone dans
+  `down_proj`) et, en option, **poussée** (± n σ : décale chaque nœud de n × signe × échelle). Les poids chargés ne sont pas modifiés :
+  les canaux des autres essais les partagent.
+- Relu tous les 8 mots, donc aussi **pendant** une réponse. Le changement est noté dans la ligne de pas, avec le premier mot
+  concerné ; bande violette de la chronologie pas par pas. Vaut aussi pour l'arrêt ou le lancement d'une ablation.
+- Essai suivi seulement ; refusé sur une session gelée et pendant un test causal. Case « pendant la lecture » : agit aussi sur
+  l'invite et toute la conversation, dès la requête suivante (indispensable pour un facteur porté par le message, ex. stress).
+- Limite : exploratoire. Voir un effet ne prouve pas que le chemin porte le concept nommé : comparer au contrôle (neurones
+  au hasard, Composition). Une force ou une poussée extrême peut dégrader le texte sans rien dire du concept.

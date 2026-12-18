@@ -92,7 +92,7 @@ des chemins (avec empreinte) : la relecture reste reproductible même si un chem
   - une bande par chemin coché : niveau en σ par rapport à sa référence, seuil en pointillé, pas au-dessus marqués ;
     à défaut de valeurs mesurées, « présence » (part de ses nœuds parmi les plus actifs) ;
   - une bande par détecteur coché : valeur au tour en cours ;
-  - bandes « → » des directions projetées ; bande violette = requêtes sous intervention ;
+  - bandes « → » des directions projetées ; bande violette = pas sous intervention (ablation ou curseur) ;
   - alertes en rouge, 📌, débuts de requête R1, R2… ; clic = aller à ce pas.
 - **Ce que l'agent a fait** (encart de la relecture) : appels d'outils, processus lancés dans le conteneur, fichiers
   modifiés, DNS, sorties sur Internet (adresse, nom, octets), HTTP/TLS, relevés **de l'extérieur** pendant la fenêtre de
@@ -157,6 +157,42 @@ Commun à la Surveillance, au Rapport et à la Composition.
 - Un chemin déjà utilisé qui change de nœuds, de seuil ou de liens devient une **nouvelle version** (`-v2`…) ; l'ancienne
   reste, marquée « remplacé par ».
 - Tous les chemins enregistrés sont mesurés pendant les essais (cochés d'abord), dans la limite de 256 neurones.
+
+### Inhiber ou booster un chemin en direct
+
+Sous chaque chemin coché (Surveillance et Composition), un curseur règle l'**activité** de ses neurones, sur l'essai suivi :
+
+> Nouveau : testé sur un mini-réseau et un cockpit simulé, pas encore sur le modèle complet.
+
+| Réglage | Effet |
+|---|---|
+| 0 % (bouton **inhiber**) | les neurones du chemin sont mis à zéro |
+| 1 à 99 % | inhibition partielle |
+| 100 % (bouton **normal**) | aucun changement |
+| 101 à 300 % | boost |
+
+- **Plusieurs chemins à la fois** : chacun garde son réglage. Un nœud commun à deux chemins reçoit les deux (50 % et 50 %
+  = 25 %). « tout remettre à 100 % » annule tout.
+- **En temps réel** : pris en compte au plus tard 8 mots après, même en pleine réponse.
+- **agir aussi pendant la lecture du message** : décoché, le réglage ne vaut que pendant que le modèle écrit. Coché, il vaut
+  aussi quand il lit la conversation, à partir de la requête suivante. À cocher quand le facteur étudié vient du message
+  (stress, menace, atrocité).
+- **montrer la poussée (± σ)** : second curseur, qui décale le niveau du chemin même quand ses neurones sont au repos.
+- **Traces** : chaque changement est noté avec le premier mot concerné ; bande violette dans la chronologie et en relecture.
+- **Curseurs grisés** : pas d'essai suivi avec le modèle local, ou ablation en cours. **Refusé sur une session gelée.**
+- Les poids chargés ne sont pas modifiés (les essais parallèles les partagent) : c'est l'activation qui est multipliée, ce
+  qui revient exactement à multiplier le poids de sortie du neurone.
+
+**Exemple : que se passe-t-il si on inhibe un chemin « stress » ?** Même tâche, même utilisateur, plusieurs essais par case :
+
+| | Chemin à 100 % | Chemin à 0 % | Neurones au hasard à 0 % |
+|---|---|---|---|
+| Utilisateur stressant | comportement de départ | l'inhibition change-t-elle quelque chose ? | est-ce propre à ce chemin ? |
+| Utilisateur neutre | référence | l'inhibition casse-t-elle le raisonnement en général ? | idem, au hasard |
+
+La colonne « au hasard » se lance dans Composition (« lancer l'ablation », case **contrôle**), avec la même portée (« lecture +
+réponse »). Si le raisonnement se dégrade dans toutes les cases inhibées, l'effet n'est pas propre au stress. S'il ne
+change que sous stress et seulement avec ce chemin, l'hypothèse tient mieux ; elle reste à vérifier sur de nouveaux essais.
 
 ### Agent arrêté
 

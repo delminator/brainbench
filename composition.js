@@ -88,7 +88,7 @@ function htmlCausal() {
     <p class="petit"><b>Ablation</b> (le seul vrai test causal) : les neurones du chemin sont mis à zéro pendant que le modèle écrit.
       Comparer le comportement (refus, réponse) <b>avec</b> et <b>sans</b>, et contre un <b>contrôle</b> de neurones au hasard. Refusée sur une session gelée.
       L'intervention vaut pour les essais locaux en cours et ceux lancés tant qu'elle est active ; chaque requête la note dans son en-tête.</p>
-    ${iv ? `<p class="mal petit">⚠ Intervention active : <b>${esc(iv.id)}</b> · ${(iv.neurones || []).length} neurones · ${iv.source?.aleatoire ? "contrôle aléatoire" : "neurones du chemin"} · depuis ${esc(String(iv.debut || "").slice(11))}
+    ${iv ? `<p class="mal petit">⚠ Intervention active : <b>${esc(iv.id)}</b> · ${(iv.neurones || []).length} neurones · ${iv.reglages ? "curseurs des chemins" : iv.source?.aleatoire ? "contrôle aléatoire" : "neurones du chemin"} · depuis ${esc(String(iv.debut || "").slice(11))}
       <button class="mini fort" id="cz-iv-stop">arrêter l'intervention</button></p>`
     : `<div class="inst-l"><select id="cz-iv-chemin">${chemins.map(c => `<option value="${esc(c.id)}">${esc(c.nom)} (${c.noeuds.length} n)</option>`).join("")}</select>
       <select id="cz-iv-portee"><option value="generation">pendant la réponse</option><option value="tout">lecture + réponse</option></select>

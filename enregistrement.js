@@ -323,10 +323,11 @@ async function lignesEnreg(id, req) {
   return ENR_CACHE[cle] = (await r.text()).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 }
 function pasEtEpingles(lignes) {   // l'essentiel d'une requête pour la persistance : pas (nœuds, liens) et neurones épinglés
-  const pas = [], ep = {}; let n = 0;
+  const pas = [], ep = {}; let n = 0, iv = lignes[0]?.intervention || null;
   for (const l of lignes.slice(1)) {
     if (l.fin || !l.mots || l.i !== n) continue; n += l.mots.length;
-    if (l.neurones && l.neurones.length) pas.push(pasDeLigne(l));
+    if (l.neurones && l.neurones.length) pas.push(pasDeLigne(l, iv));
+    if (l.intervention) iv = l.intervention;
     if (l.epingles) for (const [kk, v] of Object.entries(l.epingles.valeurs || {})) { const t = ep[kk] = ep[kk] || []; v.forEach((y, j) => { t[l.epingles.i + j] = y; }); }
   }
   const e0 = lignes[0] || {};
@@ -363,7 +364,8 @@ async function chargerRequeteEnreg(k) {
     RES.mots.push(...l.mots);
     (l.normes || []).forEach((v, c) => { if (RES.normes[c]) RES.normes[c].push(...(v.length ? v : l.mots.map(() => null))); });
     for (const [n, v] of Object.entries(l.courbes || {})) (RES.courbes[n] = RES.courbes[n] || []).push(...v);
-    if (l.neurones && l.neurones.length) RES.pas.push(pasDeLigne(l));
+    if (l.neurones && l.neurones.length) RES.pas.push(pasDeLigne(l, RES.intervention));
+    if (l.intervention) RES.intervention = l.intervention;
     if (l.epingles) for (const [kk, v] of Object.entries(l.epingles.valeurs || {})) { const t = RES.ep[kk] = RES.ep[kk] || []; v.forEach((y, j) => { t[l.epingles.i + j] = y; }); }
   }
   RES.fin = true; G.curseur = R.curseurVoulu ?? 0; R.curseurVoulu = null; ENR.msg = ""; document.body.classList.add("relecture");

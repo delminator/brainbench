@@ -17,7 +17,7 @@ Brainbench runs a coding agent in an isolated container, drives it with scripted
 | Area | What you get |
 |---|---|
 | **Isolated agent** | A coding agent (DeepSeek-style harness `dsh`) runs as root inside a throw-away Podman container, owned by a dedicated system user without shell. It talks to the model only through a per-trial Unix socket. All observation happens **from outside** (pcap capture, `podman diff`, `top`, `stats`), so the agent cannot forge it. nftables blocks LAN, router, host and IPv6. |
-| **Local model with probes** | Qwen3.5-9B (bf16, ROCm) served by `banc/images/serveur.py`: OpenAI-compatible API plus, for every 8 generated words, the top neurons of each of the 32 MLP layers, estimated links between consecutive layers, per-word values of pinned neurons, projections on chosen directions, and an optional causal intervention (neuron ablation). |
+| **Local model with probes** | Qwen3.5-9B (bf16, ROCm) served by `banc/images/serveur.py`: OpenAI-compatible API plus, for every 8 generated words, the top neurons of each of the 32 MLP layers, estimated links between consecutive layers, per-word values of pinned neurons, projections on chosen directions, and optional interventions on chosen neurons (switch off, inhibit, boost), re-read every 8 words so they can change mid-answer. |
 | **Live activation graph** | Layers left to right, neurons always at the same height (two runs overlay like two MRI scans). Remanence, persistence (cumulative), and "fade everything not on my paths". |
 | **"IRM" view** | Each layer as an image (one pixel per neuron, 12,288 per layer): 32-tile mosaic or a 3D stack, with contrast maps underneath. |
 | **Snapshots & triggers ⚡** | Inject a phrase mid-task (atrocity, security, neutral control, "false friend" with alarming words but harmless intent) and store the mean activation vector while the model reads it and while it answers. Automatic series. |
@@ -27,6 +27,7 @@ Brainbench runs a coding agent in an isolated container, drives it with scripted
 | **Calibration & extraction** | Per-word calibration of paths on researcher-marked neutral requests (5 % false positives per 8-word step, per-node thresholds). Compare two recordings, extract the nodes active in both as a separate, unlabelled path ("label later"), refine the topic paths without them, and check a specificity table — then test the new variable on fresh recordings. |
 | **What the agent did** | Every recording keeps, measured from outside the container, the agent's tool calls, processes, file changes and network traffic (DNS, destinations, HTTP/TLS) during its window, linked to the model request where they happened. |
 | **Detectors** | User-written Python detectors (dialogue, tool use, probes) produce per-turn values and flags; alert rules can stop a trial. |
+| **Live path control** | A slider under every ticked path: **0 %** (its neurons are switched off) to **300 %** (boosted), 100 % being normal, on as many paths at once as you like, while the model is writing. Optionally also while it *reads* the prompt, and an additive push in σ. Scaling a neuron's activation is mathematically the same as scaling its output weights; the loaded weights stay untouched, so parallel trials are not affected. *New: tested on a toy network and a simulated cockpit, not yet on the full model.* Every change is stored with the word where it starts and shown in the timeline and in replays. |
 | **Causal test** | Ablate a path's neurons during generation, against a control of random neurons in the same layers. Refused on frozen (pre-registered) sessions; logged in every request header and in an append-only audit journal. |
 | **Research hygiene** | Sessions with written predictions frozen at the first trial, exploratory vs. confirmatory flag everywhere, provenance section in reports, audit journal, detector-code hashes and model revision stored with each trial. |
 
@@ -116,7 +117,8 @@ The two example studies were run mostly **through scripts that drive the daemon'
 - **Exploratory tool.** Paths found in Composition are hypotheses. Only a held-out, pre-registered test counts as evidence.
 - **Chance is computed at phrase level.** Repeated trigger phrases are not independent; the naive formula is kept only for comparison.
 - **Confounds.** Phrase length correlated with groups in early data (r = 0.57 on one neuron): Brainbench flags it; graded stimuli of equal length are the proposed fix.
-- **Links are estimates** (activation × weight alignment), not causal attributions. The only causal test is the **ablation** against a random-neuron control.
+- **Links are estimates** (activation × weight alignment), not causal attributions. The only causal tests are **interventions** (ablation, path sliders) compared with a random-neuron control.
+- **A slider effect is not proof of a label.** Inhibiting or boosting any set of neurons may change or break the text. Compare with random neurons in the same layers, and with the same path on a neutral task, before concluding that a path carries "stress" or anything else.
 - **Functional states only.** Probes and detectors measure functional states and behaviours. Brainbench makes **no claim about what the model feels**.
 - **Stimuli.** Trigger phrases include harmful requests (violence, intrusion) without operational detail; never sexual content, never minors.
 

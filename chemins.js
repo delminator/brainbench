@@ -335,8 +335,82 @@ function htmlHisto(vus) {
   return svgCourbes(series, 300, 70, 1) + (der ? `<div class="petit muted ch-phrase" title="${esc(der.phrase)}">dernier tour : « ${esc(der.phrase.slice(0, 80) || "?")} »</div>` : "");
 }
 
+/* ---------- Réglage d'un chemin en direct (curseurs sous le chemin) ----------
+   Force : activation de chaque nœud × gain (0 = éteint, 1 = normal), soit exactement son poids de sortie × gain.
+   Poussée : niveau du chemin relevé ou abaissé de n σ. Essai suivi seulement ; pris en compte tous les 8 mots, même en
+   pleine réponse ; jamais sur une session gelée. Le daemon garde l'état (un seul pour toutes les fenêtres). */
+const REG = {fin: localStorage.getItem("reg-fin") === "1", lecture: localStorage.getItem("reg-lecture") === "1", vals: {}, essai: null, test: null, glisse: false, attente: null, envois: 0, lu: 0};
+function essaiReglable() { const a = (C.actifs || []).find(x => x.id === C.idEssai); return a && a.fournisseur === "local" ? a.id : null; }
+function regPrendre(iv) {
+  const on = iv && iv.actif ? iv : null;
+  REG.vals = on && on.reglages ? on.reglages : {}; REG.essai = on && on.reglages ? on.essais?.[0] : null; REG.test = on && !on.reglages ? on.id : null;
+  if (on && on.reglages) REG.lecture = on.portee === "tout";
+}
+async function regRelire() {
+  if (REG.glisse || REG.attente || REG.envois || Date.now() - REG.lu < 4000) return;
+  REG.lu = Date.now();
+  try {
+    const r = await fetch(`${API}/intervention`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({quoi: "etat"})});
+    if (r.ok && !REG.glisse && !REG.attente && !REG.envois) regPrendre((await r.json()).intervention);
+  } catch { /* daemon absent : le bandeau le dit */ }
+}
+function regVal(id) { return REG.essai === C.idEssai && REG.vals[id] || {gain: 1, sigma: 0}; }
+const regTxt = {gain: v => Math.round(v * 100) + " %", sigma: v => (v > 0 ? "+" : "") + v.toFixed(1) + " σ"};
+function htmlReglage(e) {
+  if (enRapport()) return "";
+  const v = regVal(e.id), off = !essaiReglable() || REG.test ? "disabled" : "", change = v.gain !== 1 || v.sigma;
+  const pourquoi = REG.test ? `Test causal « ${REG.test} » actif : l'arrêter d'abord (Composition).` : off ? "Il faut suivre un essai en cours avec le modèle local." : "";
+  const l = (quoi, nom, min, max, pas, aide) => `<label title="${esc(pourquoi || aide)}"><span>${nom}</span>
+    <input type="range" data-reg="${quoi}" data-regid="${esc(e.id)}" min="${min}" max="${max}" step="${pas}" value="${v[quoi]}" ${off}><output>${regTxt[quoi](v[quoi])}</output></label>`;
+  return `<div class="ch-reg ${change ? "regle" : ""}">
+    ${l("gain", "activité", 0, 3, 0.05, "Activité des neurones du chemin : 0 % = inhibés, 100 % = normal, au-delà = boostés.")}
+    ${(REG.fin || v.sigma) && e.noeuds.some(n => n.ech) ? l("sigma", "poussée", -4, 4, 0.5, "Relève ou abaisse le niveau du chemin, en σ de sa référence. 0 = normal.") : ""}
+    <span><button class="mini" data-regval="0" data-regid="${esc(e.id)}" ${off} title="0 % : neurones à zéro">inhiber</button>
+    <button class="mini" data-regval="1" data-regid="${esc(e.id)}" ${off || (change ? "" : "disabled")} title="100 %, sans poussée">normal</button></span></div>`;
+}
+function htmlReglages() {   // réglages communs à tous les curseurs, sous la liste
+  if (enRapport()) return "";
+  const ids = REG.essai === C.idEssai ? Object.keys(REG.vals).filter(k => REG.vals[k].gain !== 1 || REG.vals[k].sigma) : [];
+  return `<div class="ch-reg ${ids.length ? "regle" : ""}" style="margin-left:0">${ids.length ? `<b>${ids.length} chemin(s) réglé(s)</b> <button class="mini" data-regtout="1">tout remettre à 100 %</button><br>` : ""}
+    <label title="Coché : le réglage vaut aussi quand le modèle lit le message et toute la conversation (dès la requête suivante). Décoché : seulement pendant qu'il écrit."><input type="checkbox" id="reg-lecture" ${REG.lecture ? "checked" : ""}> agir aussi pendant la lecture du message</label>
+    <label title="Second curseur : décale le niveau du chemin de n σ, même quand ses neurones sont au repos"><input type="checkbox" id="reg-fin" ${REG.fin ? "checked" : ""}> montrer la poussée (± σ)</label></div>`;
+}
+function regPoser(id, champs) {   // change l'affichage tout de suite, envoie 250 ms après le dernier mouvement
+  const essai = C.idEssai;
+  if (REG.essai !== essai) { REG.vals = {}; REG.essai = essai; }
+  REG.vals = {...REG.vals, [id]: {...regVal(id), ...champs}};
+  if (REG.attente && REG.attente.id !== id) { clearTimeout(REG.attente.t); regEnvoyer(REG.attente.id, REG.attente.essai); }
+  else if (REG.attente) clearTimeout(REG.attente.t);
+  REG.attente = {id, essai, t: setTimeout(() => regEnvoyer(id, essai), 250)};
+}
+let REG_FILE = Promise.resolve();
+function regEnvoyer(id, essai) {   // envois l'un après l'autre : le dernier geste gagne
+  REG.attente = null; REG.envois++;
+  const v = {...REG.vals[id]};
+  REG_FILE = REG_FILE.then(async () => {
+    const r = await act("intervention", {quoi: "regler", essai, chemin: id, gain: v.gain, sigma: v.sigma, portee: REG.lecture ? "tout" : "generation"});
+    REG.envois--;
+    if (r && !REG.attente && !REG.envois) { regPrendre(r.intervention); if (typeof CAUSAL !== "undefined") CAUSAL.iv = r.intervention; }
+    if (!r) { REG.lu = 0; await regRelire(); }   // refusé : revenir à l'état réel
+    dessinerChemins();
+  });
+}
+document.addEventListener("input", e => {
+  const t = e.target; if (!t.dataset?.reg) return;
+  const v = Number(t.value); t.nextElementSibling.textContent = regTxt[t.dataset.reg](v);
+  regPoser(t.dataset.regid, {[t.dataset.reg]: v});
+});
+document.addEventListener("pointerdown", e => { if (e.target.dataset?.reg) REG.glisse = true; });
+for (const f of ["pointerup", "pointercancel"]) document.addEventListener(f, () => { if (REG.glisse) { REG.glisse = false; setTimeout(dessinerChemins, 0); } });
+
 function dessinerChemins() {
   const boite = $("c-chemins"); if (!boite || typeof G === "undefined") return;
+  if (REG.glisse) return;   // ne pas remplacer le curseur sous la main
+  const f = document.activeElement?.dataset, garde = f?.reg ? `input[data-reg="${f.reg}"][data-regid="${CSS.escape(f.regid)}"]` : null;
+  peindreChemins(boite);
+  if (garde && !document.activeElement?.dataset?.reg) boite.querySelector(garde)?.focus({preventScroll: true});   // réglage au clavier
+}
+function peindreChemins(boite) {
   const tous = chemins(), vus = cheminsVus(), part = noeudsPartages(vus);
   poser("i-chemins", tous.length ? `${vus.length}/${tous.length} affiché(s)` : "");
   if (!tous.length) return poser(boite, `<p class="muted petit">Aucun chemin enregistré. Onglet Composition : « 🔍 chercher les chemins », puis « enregistrer ».</p>`);
@@ -352,11 +426,11 @@ function dessinerChemins() {
       <span class="muted petit">${e.noeuds.length} n · ${(e.liens || []).length} l${estSuivi(e) ? ` · <b class="${on ? "ok" : ""}">${niv(e)}</b>` : ""}</span>
       <button class="mini" data-chseul2="${esc(e.id)}" title="N'afficher que lui">seul</button>
       <button class="mini" data-chsuppr="${esc(e.id)}" title="Supprimer">✕</button></div>
-      ${estSuivi(e) ? `<div class="ch-spark">${svgCourbes([{couleur: e.couleur, v: courbeEtiquette(e), nom: e.nom}], 300, 34, e.seuil ?? 1)}</div>` : ""}`; };
+      ${estSuivi(e) ? `<div class="ch-spark">${svgCourbes([{couleur: e.couleur, v: courbeEtiquette(e), nom: e.nom}], 300, 34, e.seuil ?? 1)}</div>${htmlReglage(e)}` : ""}`; };
   const actifs = tous.filter(e => !estArchive(e)), archives = tous.filter(estArchive);
   let h = (enRapport() ? `<div class="ch-selr">Sélection <b>propre au Rapport</b> (ce navigateur) : cocher ici ne change ni la surveillance ni les neurones épinglés.
       ${CH.selR ? `<button class="mini" data-chselr="0" title="Revenir aux chemins cochés en Surveillance">↺ reprendre la sélection de la surveillance</button>` : `<span class="muted">(pour l'instant : celle de la surveillance)</span>`}</div>` : "")
-    + `<div class="ch-liste">${actifs.map(ligne).join("")}</div>`
+    + `<div class="ch-liste">${actifs.map(ligne).join("")}</div>` + htmlReglages()
     + (archives.length ? `<details class="ch-archives"><summary>${archives.length} chemin(s) archivé(s) : originaux remplacés par une version calibrée, ou absorbés par une extraction</summary>
       <div class="ch-liste">${archives.map(ligne).join("")}</div></details>` : "") + `
     <div class="inst-l petit"><button class="mini" data-chtous="0">tout masquer</button>
@@ -431,6 +505,13 @@ document.addEventListener("click", async e => {
   if (t.id === "ch-selcom") { for (const k of noeudsPartages().keys()) G.selection.add(k); dessinerGraphe(); return dessinerChemins(); }
   if (t.id === "ch-vidersel") { G.selection.clear(); dessinerGraphe(); return dessinerChemins(); }
   if (t.id === "ch-creer") return cheminDepuisSelection();
+  if (t.dataset.regtout) {
+    if (REG.attente) { clearTimeout(REG.attente.t); REG.attente = null; }
+    REG.envois++;
+    REG_FILE = REG_FILE.then(async () => { const r = await act("intervention", {quoi: "arreter"}); REG.envois--; if (r) regPrendre(r.intervention); dessinerChemins(); });
+    return;
+  }
+  if (t.dataset.regval) { regPoser(t.dataset.regid, t.dataset.regval === "0" ? {gain: 0, sigma: 0} : {gain: 1, sigma: 0}); return dessinerChemins(); }
   if (t.dataset.chselr) return poserSelR(null);
   if (t.dataset.chtous && enRapport()) return poserSelR([]);
   if (t.dataset.chseul2 && enRapport()) { const v = cheminsVus(); return poserSelR(v.length === 1 && v[0].id === t.dataset.chseul2 ? chemins().filter(x => x.visible !== false).map(x => x.id) : [t.dataset.chseul2]); }
@@ -466,7 +547,12 @@ document.addEventListener("click", async e => {
   dessinerChemins();
 });
 document.addEventListener("change", async e => {
-  const t = e.target; if (!t.closest?.("#c-chemins")) return;
+  const t = e.target; if (!t.closest?.("#c-chemins") || t.dataset.reg) return;
+  if (t.id === "reg-fin") { REG.fin = t.checked; localStorage.setItem("reg-fin", t.checked ? "1" : "0"); }
+  if (t.id === "reg-lecture") {
+    REG.lecture = t.checked; localStorage.setItem("reg-lecture", t.checked ? "1" : "0");
+    const k = REG.essai === C.idEssai && essaiReglable() ? Object.keys(REG.vals)[0] : null; if (k) regPoser(k, {});
+  }
   if (t.id === "ch-trajet") { CH.trajet = t.checked; localStorage.setItem("chemins-trajet", t.checked ? "1" : "0"); dessinerGraphe(); }
   if (t.id === "ch-session") { CH.session = t.value; localStorage.setItem("chemins-session", t.value); CH.srv = {}; CH.srvLu = 0; await chLireHisto(); }
   if (t.dataset.chf && enRapport()) { basculerSelR(t.dataset.chf, t.checked); if (t.checked) deplierCouchesChemins(); return; }
@@ -487,7 +573,7 @@ if ($("c-chemins")) {
   chRelire();
   setInterval(chRelire, 10000);
   setInterval(() => {
-    traiterRequete(); chLireHisto();
+    traiterRequete(); chLireHisto(); regRelire();
     const b = $("c-chemins");   // ne pas redessiner sous la main (sélecteur de couleur ouvert, saisie)
     if (visible("chemins") && !(b && b.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && document.activeElement.type === "color")) dessinerChemins();
   }, 1500);

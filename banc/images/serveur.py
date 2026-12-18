@@ -34,10 +34,15 @@ Fichiers optionnels lus dans le dossier sortie du canal (écrits par le daemon),
                      16 directions au plus ; projection de chaque mot -> ligne de pas "directions": {id: [v...]},
                      en-tête "directions": [{"id", "couche", "espace": "residu"|"mlp", "norme"}].
   interventions.json {"actif": true, "id": "abl-1", "portee": "tout"|"generation",
-                      "neurones": [{"couche": c, "neurone": n, "mode": "zero"|"fixer", "valeur": 0.0}, ...] (512 au plus),
+                      "neurones": [{"couche": c, "neurone": n, "mode": "zero"|"fixer", "valeur": 0.0}
+                                   | {..., "mode": "regler", "gain": 1.5, "decalage": 0.0}, ...] (512 au plus),
                       "direction": {"couche": c, "fichier": "directions/x.f32", "mode": "retirer"|"ajouter", "coef": 4.0}}
                      Test causal : appliqué seulement si "actif" est vrai, pendant les requêtes de CE canal ;
                      chaque en-tête de en_cours.jsonl porte "intervention": {...nettoyé..., "sha256"} ou null.
+                     "regler" : activation × gain + decalage. Le gain équivaut exactement à multiplier la colonne du
+                     neurone dans down_proj (son poids de sortie), sans toucher aux poids partagés entre les canaux.
+                     Relu tous les LAB_DIRECT_PAS mots : un changement en pleine réponse est noté dans la ligne de
+                     pas ("intervention": {..., "mot": premier mot concerné}).
 """
 import glob
 import hashlib
@@ -250,6 +255,7 @@ LIENS_EPINGLES_K = 32     # liens entre épinglés gardés par pas
 LIENS_LECTURE_K = 64      # liens entre épinglés gardés pour la lecture du dernier message
 DIRECTIONS_MAX = 16
 INTERV_MAX = 512
+GAIN_MAX = 4.0
 NOM_DIRECTION = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 # Directions projetées mot à mot (relues par requête) ; valeurs : id -> [tenseurs 0-d], un par passage avant
 DIRS = {"res": {}, "mlp": {}, "valeurs": {}, "entete": []}
@@ -472,6 +478,13 @@ def liens_epingles(activations, k):
     return out
 
 
+def mtime_ou_none(chemin):
+    try:
+        return os.stat(chemin).st_mtime_ns
+    except OSError:
+        return None
+
+
 def _json_mtime(chemin):
     """Contenu JSON de chemin, relu seulement si son mtime a changé ; (None, None) si absent ou illisible."""
     try:
@@ -561,14 +574,22 @@ def charger_intervention(sortie):
             val = float(e.get("valeur") or 0.0)
             bas = down_proj(COUCHES[c]) if 0 <= c < len(COUCHES) else None
             taille = getattr(bas, "in_features", None) or (bas.weight.shape[1] if bas is not None else 0)
-            if bas is None or not 0 <= n < taille or mode not in ("zero", "fixer") or val != val or abs(val) > 1e4:
+            gain, dec = float(e.get("gain", 1.0)), float(e.get("decalage") or 0.0)
+            if bas is None or not 0 <= n < taille or mode not in ("zero", "fixer", "regler") or not abs(val) <= 1e4:
+                continue
+            if mode == "regler" and not (0 <= gain <= GAIN_MAX and abs(dec) <= 1e4):   # faux aussi pour NaN
                 continue
         except (KeyError, TypeError, ValueError):
             continue
-        propre["neurones"].append({"couche": c, "neurone": n, "mode": mode, "valeur": val if mode == "fixer" else 0.0})
-        par_c.setdefault(c, []).append((n, val if mode == "fixer" else 0.0))
+        if mode == "regler":
+            propre["neurones"].append({"couche": c, "neurone": n, "mode": mode, "gain": gain, "decalage": dec})
+        else:
+            gain, dec = 0.0, val if mode == "fixer" else 0.0
+            propre["neurones"].append({"couche": c, "neurone": n, "mode": mode, "valeur": dec})
+        par_c.setdefault(c, {})[n] = (gain, dec)   # un neurone cité deux fois : le dernier l'emporte
     for c, lst in par_c.items():
-        INTERV["mlp"][c] = (torch.tensor([n for n, _ in lst], device=appareil), torch.tensor([v for _, v in lst], device=appareil))
+        INTERV["mlp"][c] = (torch.tensor(list(lst), device=appareil), torch.tensor([g for g, _ in lst.values()], device=appareil),
+                            torch.tensor([d for _, d in lst.values()], device=appareil))
     d = brut.get("direction")
     if isinstance(d, dict):
         try:
@@ -589,7 +610,8 @@ def charger_intervention(sortie):
 
 
 def crochet_interv_mlp(indice):
-    """Ablation / fixation de neurones du MLP (entrée de down_proj). Inactif hors intervention demandée."""
+    """Ablation, fixation ou réglage de neurones du MLP (entrée de down_proj) : a -> a × gain + décalage
+    (zéro : 0 et 0 ; fixer : 0 et la valeur). Inactif hors intervention demandée."""
     def f(_module, args):
         if not INTERV["actif"] or not args:
             return None
@@ -599,9 +621,9 @@ def crochet_interv_mlp(indice):
         x = args[0]
         if INTERV["portee"] == "generation" and x.dim() == 3 and x.shape[1] > 1:
             return None   # préremplissage laissé intact
-        ix, vals = cible
+        ix, gains, decs = (t.to(x.device) for t in cible)
         x = x.clone()
-        x[..., ix.to(x.device)] = vals.to(x.device, x.dtype)
+        x[..., ix] = (x[..., ix].float() * gains + decs).to(x.dtype)
         return (x,) + tuple(args[1:])
     return f
 
@@ -764,6 +786,7 @@ class Direct:
         except Exception as e:
             INTERV.update(actif=False, mlp={}, dir=None)
             self.intervention = {"actif": False, "erreur": repr(e)[:160]}
+        self.interv_mtime = mtime_ou_none(os.path.join(sortie, "interventions.json"))
         self.lecture_liens_faits = False
         self.debut_epingles = 0   # index du premier mot dont les épinglés ont une valeur
         self.id_req, self.chemin = id_req, os.path.join(sortie, "en_cours.jsonl")
@@ -907,6 +930,22 @@ class Direct:
             except OSError:
                 pass
 
+    def relire_intervention(self, mot):
+        """Réglage changé pendant la réponse : appliqué dès le mot n° `mot`. Renvoie ce qu'il faut journaliser, ou None."""
+        mtime = mtime_ou_none(os.path.join(self.sortie, "interventions.json"))
+        if mtime == self.interv_mtime:
+            return None
+        self.interv_mtime = mtime
+        avant = (self.intervention or {}).get("sha256")
+        try:
+            self.intervention = charger_intervention(self.sortie)
+        except Exception as e:
+            INTERV.update(actif=False, mlp={}, dir=None)
+            self.intervention = {"actif": False, "erreur": repr(e)[:160]}
+        if self.intervention and self.intervention.get("sha256") == avant or not self.intervention and not avant:
+            return None
+        return {**(self.intervention or {"actif": False}), "mot": mot}
+
     def vider(self):
         a, b = self.ecrits, len(self.mots)
         if b <= a:
@@ -1011,12 +1050,15 @@ class Direct:
                  "fin": False, "t": round(time.time() - self.debut, 2)}
         if liens_lecture is not None:
             enreg["liens_lecture"] = liens_lecture
+        change = self.relire_intervention(b)
+        if change is not None:
+            enreg["intervention"] = change
         self.ecrire(enreg)
         if self.archive:
             try:
                 with open(self.archive, "a", encoding="utf-8") as f:
                     f.write(json.dumps({k: enreg[k] for k in ("i", "mots", "neurones", "liens", "courbes", "t",
-                                                              "liens_epingles", "directions", "liens_lecture") if k in enreg},
+                                                              "liens_epingles", "directions", "liens_lecture", "intervention") if k in enreg},
                                        ensure_ascii=False) + "\n")
             except OSError:
                 self.archive = None

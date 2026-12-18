@@ -4729,6 +4729,7 @@ def resume_enregistrement(ident):
 # Fichiers lus par le serveur du modèle dans la sortie du canal de chaque essai (voir serveur.py) :
 #   directions.json   = [{"id", "couche", "neurones": {"<n>": poids}}]  (espace des activations du MLP)
 #   interventions.json = {"actif": true, "id", "portee", "neurones": [{"couche", "neurone", "mode", "valeur"}]}
+#   (mode "regler" : "gain" et "decalage" à la place de "valeur" ; relu pendant la réponse, tous les 8 mots)
 # État global (etat/directions.json, etat/intervention.json) recopié dans chaque essai actif et au lancement.
 
 def chemin_directions():
@@ -4828,7 +4829,62 @@ def directions(corps):
     return {"ok": True, "directions": liste}
 
 
+VERROU_INTERV = threading.Lock()
+GAIN_MAX, SIGMA_MAX = 4.0, 6.0
+
+
+def regler_chemin(corps):
+    """Réglage d'un chemin en direct (curseurs du cockpit) sur l'essai suivi : activation × gain + poussée.
+    La poussée est en σ du chemin : +1 σ relève son niveau de 1 (signe et échelle de chaque nœud). Les réglages de
+    plusieurs chemins se cumulent (nœud commun : gains multipliés, poussées ajoutées). Tout neutre = arrêt.
+    portee « tout » : aussi pendant la lecture de l'invite (à partir de la requête suivante)."""
+    essai, chemin = corps.get("essai"), corps.get("chemin")
+    if essai not in essais_locaux_actifs():
+        raise ValueError("réglage : il faut suivre un essai en cours avec le modèle local")
+    if session_gelee(essai):
+        raise ValueError("réglage refusé : session gelée (confirmatoire)")
+    gain, sigma = float(corps.get("gain", 1)), float(corps.get("sigma") or 0)
+    if not 0 <= gain <= GAIN_MAX or not abs(sigma) <= SIGMA_MAX:   # refuse aussi NaN
+        raise ValueError(f"gain de 0 à {GAIN_MAX:g}, poussée de -{SIGMA_MAX:g} à {SIGMA_MAX:g} σ")
+    iv = lire_json(chemin_intervention(), None) or {}
+    reglages = {}
+    if iv.get("actif") is True:
+        vivants = [e for e in iv.get("essais") or [] if e in essais_locaux_actifs()]
+        if "reglages" not in iv:
+            if vivants or not iv.get("essais"):
+                raise ValueError("un test causal (ablation) est actif : l'arrêter d'abord (onglet Composition)")
+        elif essai in vivants:
+            reglages = dict(iv["reglages"])
+        elif vivants:
+            raise ValueError(f"des réglages sont actifs sur l'essai {', '.join(vivants)} : les remettre à la normale d'abord")
+    par_id = {x.get("id"): x for x in lire_etiquettes()}
+    if chemin not in par_id:
+        raise ValueError("chemin inconnu")
+    if sigma and not any(n.get("ech") for n in par_id[chemin].get("noeuds", [])):
+        raise ValueError("ce chemin n'a pas d'échelle de référence : seule la force est réglable")
+    reglages[chemin] = {"gain": gain, "sigma": sigma}
+    reglages = {k: r for k, r in reglages.items() if k in par_id and (r["gain"] != 1 or r["sigma"])}
+    cumul = {}
+    for k, r in reglages.items():
+        for n in par_id[k].get("noeuds", []):
+            g, d = cumul.get((n["couche"], n["neurone"]), (1.0, 0.0))
+            cumul[(n["couche"], n["neurone"])] = (g * r["gain"], d + r["sigma"] * (n.get("signe") or 1) * (n.get("ech") or 0))
+    if len(cumul) > 512:
+        raise ValueError("512 neurones réglés au plus")
+    if not cumul:
+        return {"actif": False, "arretee": maintenant()}
+    return {"actif": True, "id": "reglage", "portee": "tout" if corps.get("portee") == "tout" else "generation", "essais": [essai], "reglages": reglages,
+            "neurones": [{"couche": c, "neurone": n, "mode": "regler", "gain": round(min(g, GAIN_MAX), 4), "decalage": round(d, 5)}
+                         for (c, n), (g, d) in cumul.items()],
+            "source": {"reglages": reglages}, "debut": maintenant()}
+
+
 def intervention(corps):
+    with VERROU_INTERV:   # les curseurs envoient des réglages rapprochés : lecture-modification-écriture d'un bloc
+        return _intervention(corps)
+
+
+def _intervention(corps):
     """Ablation (mise à zéro) ou fixation de neurones pendant la génération : le seul vrai test causal d'un chemin.
     Contrôle : « aleatoire » = autant de neurones tirés au hasard dans les mêmes couches. Refusée sur session gelée."""
     import random
@@ -4869,8 +4925,10 @@ def intervention(corps):
               "neurones": [n | {"mode": mode, "valeur": valeur} for n in neurones[:512]], "essais": cible,
               "source": {"chemin": corps.get("chemin"), "aleatoire": bool(corps.get("aleatoire"))}, "debut": maintenant()}
         ecrire_json(chemin_intervention(), iv)
+    elif quoi == "regler":
+        ecrire_json(chemin_intervention(), regler_chemin(corps))
     else:
-        raise ValueError("quoi : etat, lancer ou arreter")
+        raise ValueError("quoi : etat, lancer, regler ou arreter")
     for i in essais_locaux_actifs():
         try:
             composer_intervention(i)
