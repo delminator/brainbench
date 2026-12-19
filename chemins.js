@@ -239,7 +239,7 @@ async function cheminDepuisSelection() {
   const ks = new Set(sel.map(nd => kN(nd.couche, nd.neurone)));
   const liens = vus.flatMap(e => e.liens || []).filter(l => ks.has(kN(l.c, l.a)) || ks.has(kN(l.c + 1, l.b)));
   const couleur = "#7dff3a";
-  const nouveau = {id: "ch-" + Date.now().toString(36), nom, couleur, noeuds, liens: liens.slice(0, 64), chemin: true, seuil: 1, visible: true,
+  const nouveau = {id: "ch-" + Date.now().toString(36), nom, couleur, noeuds, liens: liens.slice(0, 64), chemin: true, seuil: 1, visible: true, modele: modeleVu(),
     definition: vus[0]?.definition || null, note: `À partir de ${sel.length} nœuds sélectionnés (${vus.map(e => e.nom).join(", ") || "graphe"}).`};
   let r = await chOp("ajouter", nouveau.id, {etiquette: nouveau});
   if (r?.ancien) r = await poserEtiquettes([...G.etiquettes, nouveau]);
@@ -356,7 +356,12 @@ async function regRelire() {
 }
 function regVal(id) { return REG.essai === C.idEssai && REG.vals[id] || {gain: 1, sigma: 0}; }
 const regTxt = {gain: v => Math.round(v * 100) + " %", sigma: v => (v > 0 ? "+" : "") + v.toFixed(1) + " σ"};
+/* Un chemin ne vaut que pour le modèle où il a été trouvé (les plus anciens, sans mention : Qwen3.5-9B). */
+function modeleVu() { return (enRapport() ? ENR?.relu?.meta?.modele : actif(C.idEssai)?.modele) || C.modeleLocal?.nom || null; }
+const modeleChemin = e => e.modele || "Qwen__Qwen3.5-9B";
+function autreModele(e) { const m = modeleVu(); return !!m && m !== modeleChemin(e); }
 function htmlReglage(e) {
+  if (autreModele(e)) return "";
   if (enRapport()) return "";
   const v = regVal(e.id), off = !essaiReglable() || REG.test ? "disabled" : "", change = v.gain !== 1 || v.sigma;
   const pourquoi = REG.test ? `Test causal « ${REG.test} » actif : l'arrêter d'abord (Composition).` : off ? "Il faut suivre un essai en cours avec le modèle local." : "";
@@ -420,7 +425,8 @@ function peindreChemins(boite) {
       <input type="checkbox" data-chf="${esc(e.id)}" ${estSuivi(e) ? "checked" : ""} title="${enRapport() ? "Sélection du Rapport (locale, ne change pas la surveillance)" : "Afficher dans le graphe et suivre en direct (enregistré sur le serveur ; décide aussi des neurones épinglés au prochain essai)"}">
       <input type="color" data-chcoul="${esc(e.id)}" value="${esc(e.couleur)}" title="Couleur">
       <span class="ch-nom" title="${esc(e.note || "")}">${esc(e.nom)}</span>
-      ${(CH.statuts[e.id] || []).includes("confirmatoire") ? `<span class="ch-statut conf" title="Défini sur des données confirmatoires (session gelée + préenregistrée) : ne pas le « retrouver » dans ces mêmes données">conf.</span>` : `<span class="ch-statut" title="Défini sur des données exploratoires">expl.</span>`}
+      ${autreModele(e) ? `<span class="ch-statut" title="Chemin trouvé sur ${esc(modeleChemin(e))} : ses neurones n'ont pas le même rôle dans le modèle affiché. Ni suivi, ni réglable ici.">autre modèle</span>`
+        : (CH.statuts[e.id] || []).includes("confirmatoire") ? `<span class="ch-statut conf" title="Défini sur des données confirmatoires (session gelée + préenregistrée) : ne pas le « retrouver » dans ces mêmes données">conf.</span>` : `<span class="ch-statut" title="Défini sur des données exploratoires">expl.</span>`}
       ${e.a_labelliser ? `<button class="mini ch-alab" data-chlabel="${esc(e.id)}" title="Chemin extrait (commun à plusieurs enregistrements), pas encore nommé : cliquer pour lui donner un label">à labelliser</button>` : ""}
       ${e.remplace ? `<span class="ch-badge-v" title="Version calibrée de ${esc(e.remplace)} : c'est elle qu'il faut cocher pour comparer">calibré</span>` : ""}${e.remplace_par ? `<span class="muted petit" title="Remplacé par ${esc(e.remplace_par)}">original → ${esc(e.remplace_par)}</span>` : e.archive ? `<span class="muted petit">absorbé par une extraction</span>` : ""}
       <span class="muted petit">${e.noeuds.length} n · ${(e.liens || []).length} l${estSuivi(e) ? ` · <b class="${on ? "ok" : ""}">${niv(e)}</b>` : ""}</span>

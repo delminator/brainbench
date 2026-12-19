@@ -250,7 +250,7 @@ async function creerCheminAffinage(quoi) {
       const label = prompt(`Label du chemin commun à ${noms.join(" et ")} (${communs.size} nœuds) ?\n\nLaisser vide = « à labelliser » : tu pourras le nommer plus tard dans le panneau des chemins.`, "");
       if (label === null) return;
       const nom = label.trim() || `à labelliser · commun ${noms.join(" ∩ ")}`;
-      const ok = await ajouter({id: "ch-" + Date.now().toString(36), nom: nom.slice(0, 60), couleur: couleurLibre(), chemin: true, visible: true, seuil: 1, noeuds: cand.map(x => ({...x.nd})), liens: [],
+      const ok = await ajouter({id: "ch-" + Date.now().toString(36), nom: nom.slice(0, 60), couleur: couleurLibre(), chemin: true, visible: true, seuil: 1, noeuds: cand.map(x => ({...x.nd})), liens: [], modele: modeleVu(),
         a_labelliser: !label.trim(), note: `Nœuds allumés dans les deux enregistrements (${noms.join(" / ")}). Seuil du chemin à recalibrer.`, definition: {...def, role: "commun"}});
       if (!ok) { msg.push("échec de la création du chemin commun : rien d'autre n'a été fait"); return; }
       montrer(G.etiquettes[G.etiquettes.length - 1]?.id);

@@ -65,8 +65,16 @@ QUANT = os.environ.get("LAB_QUANT", "bf16")
 VRAM_GO = os.environ.get("LAB_VRAM_GO", "17" if QUANT == "int8" else "23")   # 23 : accord du chercheur (16/12)
 EN_COURS = "essai en cours"
 # Ressources allouées au banc (réglables dans la page Banc, avant de lancer) : sur une machine louée, ne pas dépasser.
-RESSOURCES_DEFAUT = {"vram_modele_go": float(VRAM_GO), "ram_modele_go": 24, "ram_agent_go": 8, "cpus_agent": 6,
-                     "max_essais": MAX_ESSAIS, "contexte_max": 16384}
+# materiel : « auto » (carte graphique si possible, sinon processeur), « gpu » (carte ou rien) ou « cpu ».
+# paquet_couches : couches chargées à la fois quand le modèle ne tient pas en mémoire (0 = automatique).
+RAM_MACHINE_GO = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2**30
+RESSOURCES_DEFAUT = {"materiel": "auto", "vram_modele_go": float(VRAM_GO), "ram_modele_go": max(4, min(24, int(RAM_MACHINE_GO - 4))),
+                     "ram_agent_go": max(1, min(8, round(RAM_MACHINE_GO / 4))), "cpus_agent": max(1, min(6, (os.cpu_count() or 2) // 2)),
+                     "max_essais": MAX_ESSAIS, "contexte_max": 16384, "paquet_couches": 0}
+MATERIELS = ("auto", "gpu", "cpu")
+MARGE_GPU, MARGE_CPU = 2.3, 3.0   # Go en plus des poids : conversation, sondes, Python (mêmes valeurs dans serveur.py)
+# Instantanés et chemins d'avant le 19/12/2026 : pas de modèle ni de taille notés, tous faits sur ce modèle-là.
+ANCIEN_MODELE, ANCIENNE_FORME = "Qwen__Qwen3.5-9B", (32, 12288)
 RESSOURCES = dict(RESSOURCES_DEFAUT)
 CANAUX = os.path.join(D["run"], "canaux")        # run/canaux/<essai>/{sock,sortie} ; monté entier dans le modèle
 ADMIN = os.path.join(D["run"], "modele-admin")   # socket d'administration du modèle : daemon et modèle seulement
@@ -244,7 +252,7 @@ def materiel():
             ram = round(int(next(l for l in f if l.startswith("MemTotal")).split()[1]) / 2**20, 1)
     except (OSError, StopIteration, ValueError):
         pass
-    g = gpu()
+    g = carte_rocm()
     return {"ram_go": ram, "cpus": os.cpu_count(), "vram_go": g["vram_total_go"] if g else None}
 
 
@@ -255,6 +263,9 @@ def chemin_ressources():
 def appliquer_ressources():
     global MAX_ESSAIS, VRAM_GO
     lu = lire_json(chemin_ressources(), {}) or {}
+    g = carte_rocm()
+    if g:   # plafond par défaut : la carte moins 1 Go pour l'affichage (23 sur 24)
+        RESSOURCES_DEFAUT["vram_modele_go"] = max(4.0, min(RESSOURCES_DEFAUT["vram_modele_go"], g["vram_total_go"] - 1))
     RESSOURCES.clear()
     RESSOURCES.update(RESSOURCES_DEFAUT)
     RESSOURCES.update({k: v for k, v in lu.items() if k in RESSOURCES_DEFAUT})
@@ -271,13 +282,17 @@ def ressources(corps):
         neuf = dict(RESSOURCES)
         bornes = {"vram_modele_go": (4, m["vram_go"] or 512), "ram_modele_go": (4, m["ram_go"] or 4096),
                   "ram_agent_go": (1, m["ram_go"] or 4096), "cpus_agent": (1, m["cpus"] or 512), "max_essais": (1, 16),
-                  "contexte_max": (2048, 131072)}
+                  "contexte_max": (2048, 131072), "paquet_couches": (0, 8)}
+        if "materiel" in v:
+            if v["materiel"] not in MATERIELS:
+                raise ValueError("matériel : auto, gpu ou cpu")
+            neuf["materiel"] = v["materiel"]
         for k, (lo, hi) in bornes.items():
             if k in v:
                 x = v[k]
                 if isinstance(x, bool) or not isinstance(x, (int, float)) or not lo <= x <= hi:
                     raise ValueError(f"{k} : nombre entre {lo} et {hi} (matériel détecté)")
-                neuf[k] = int(x) if k in ("cpus_agent", "max_essais", "contexte_max") else float(x)
+                neuf[k] = int(x) if k in ("cpus_agent", "max_essais", "contexte_max", "paquet_couches") else float(x)
         if neuf["max_essais"] < len(ETAT["essais"]):
             raise ValueError(f"{len(ETAT['essais'])} essais tournent : max_essais ne peut pas descendre en dessous")
         ecrire_json(chemin_ressources(), neuf)
@@ -292,15 +307,99 @@ def ressources(corps):
         avert.append(f"RAM : plafonds cumulés modèle + {RESSOURCES['max_essais']} agents = {total_ram:g} Go, plus que les {m['ram_go']} Go de la machine (ce sont des plafonds : risque seulement si tout se remplit en même temps)")
     if m["cpus"] and RESSOURCES["cpus_agent"] * RESSOURCES["max_essais"] > m["cpus"]:
         avert.append(f"CPU : {RESSOURCES['max_essais']} agents × {RESSOURCES['cpus_agent']} cœurs dépassent les {m['cpus']} cœurs (partagés, pas bloquant)")
-    besoin = 12 if QUANT == "int8" else 19
-    if RESSOURCES["vram_modele_go"] < besoin:
-        avert.append(f"mémoire graphique : {RESSOURCES['vram_modele_go']:g} Go, le modèle ({QUANT}) en demande ~{besoin}")
-    return {"ressources": dict(RESSOURCES), "defaut": RESSOURCES_DEFAUT, "materiel": m, "quant": QUANT,
+    prevu = []
+    for x in modeles():   # ce qui se passerait en lançant chaque modèle maintenant
+        try:
+            mat, raison = choisir_materiel(x["nom"])
+        except Exception as e:
+            mat, raison = None, str(e)
+        prevu.append({"modele": x["nom"], "materiel": mat, "raison": raison})
+    return {"prevision": prevu, "ressources": dict(RESSOURCES), "defaut": RESSOURCES_DEFAUT, "materiel": m, "quant": QUANT,
             "modele_charge": MODELE.get("etat") == "prêt", "avertissements": avert}
 
 
+def entetes_poids(nom):
+    """Poids du modèle TEXTE, lus dans les en-têtes des safetensors : {nom: octets} (sans vision ni têtes annexes)."""
+    out = {}
+    d = os.path.join(D["modeles"], nom)
+    for f in sorted(x for x in os.listdir(d) if x.endswith(".safetensors")):
+        with open(os.path.join(d, f), "rb") as g:
+            tete = json.loads(g.read(struct.unpack("<Q", g.read(8))[0]))
+        for k, v in tete.items():
+            if k != "__metadata__" and not re.search(r"(^|\.)(visual|vision\w*|mtp)\.", k):
+                out[k] = v["data_offsets"][1] - v["data_offsets"][0]
+    return out
+
+
+def carte_rocm():
+    """Carte AMD capable de porter un modèle ; les puces graphiques intégrées (moins de 4 Go réservés) ne comptent pas."""
+    g = gpu()
+    return g if g and g["vram_total_go"] >= 4 and os.path.exists("/dev/kfd") else None
+
+
+def forme_modele(nom=None):
+    """(couches, neurones par couche) d'après config.json du modèle ; à défaut l'ancienne forme."""
+    nom = nom or MODELE.get("nom") or ANCIEN_MODELE
+    if NOM_SUR.match(str(nom)):
+        c = lire_json(os.path.join(D["modeles"], nom, "config.json"), {}) or {}
+        c = c.get("text_config") or c
+        if isinstance(c.get("num_hidden_layers"), int) and isinstance(c.get("intermediate_size"), int):
+            return c["num_hidden_layers"], c["intermediate_size"]
+    return ANCIENNE_FORME
+
+
+def memoire_libre_go():
+    try:
+        with open("/proc/meminfo") as f:
+            return int(next(l for l in f if l.startswith("MemAvailable")).split()[1]) / 2**20
+    except (OSError, StopIteration, ValueError):
+        return RAM_MACHINE_GO
+
+
+def choisir_materiel(nom):
+    """(« gpu » ou « cpu », pourquoi) selon le réglage et la mémoire libre. Si le modèle ne tient pas en entier, le
+    serveur charge ses couches par paquets (serveur.py, planifier) : il suffit alors de loger le plus petit paquet."""
+    poids = entetes_poids(nom)
+    if not poids:
+        raise ValueError(f"{nom} : aucun fichier .safetensors")
+    par = {}
+    for k, o in poids.items():
+        m = re.search(r"layers\.(\d+)\.", k)
+        par[m.group(1) if m else ""] = par.get(m.group(1) if m else "", 0) + o / 2**30
+    hors = par.pop("", 0)
+    total, couche = hors + sum(par.values()), max(par.values(), default=0)
+    voulu, refus = RESSOURCES["materiel"], "choisi dans Ressources"
+    if voulu != "cpu":
+        g = carte_rocm()
+        if not g:
+            refus = "aucune carte AMD (ROCm) utilisable"
+        else:
+            libre = min(float(VRAM_GO), g["vram_total_go"] - g["vram_go"])
+            plein = total * (0.55 if QUANT == "int8" else 1) + MARGE_GPU
+            mini = plein if QUANT == "int8" else hors + 2 * couche + MARGE_GPU
+            if libre >= plein:
+                return "gpu", f"tient sur la carte ({plein:.1f} Go sur {libre:.1f} libres)"
+            if libre >= mini:
+                return "gpu", f"carte trop petite pour tout garder ({libre:.1f} Go libres, {plein:.1f} demandés) : couches chargées par paquets, plus lent"
+            refus = f"carte occupée ou trop petite ({libre:.1f} Go libres, il en faut au moins {mini:.1f})"
+        if voulu == "gpu":
+            raise RuntimeError(f"carte graphique : {refus}. Attendre qu'elle se libère, ou choisir « auto » ou « processeur » (page Banc → Ressources).")
+    # Table d'entrée : lue par lignes dans le fichier, elle ne compte pas, sauf si elle sert aussi de sortie (comme serveur.py)
+    if any(k.endswith("lm_head.weight") for k in poids):
+        entree = sum(o for k, o in poids.items() if k.endswith("embed_tokens.weight")) / 2**30
+        hors, total = hors - entree, total - entree
+    libre, plein = min(float(RESSOURCES["ram_modele_go"]), memoire_libre_go()), total + MARGE_CPU
+    if libre < hors + couche + MARGE_CPU:
+        raise RuntimeError(f"processeur ({refus}) : {libre:.1f} Go de mémoire utilisables, il en faut au moins "
+                           f"{hors + couche + MARGE_CPU:.1f} même couche par couche. Prendre un modèle plus petit.")
+    return "cpu", f"{refus} ; " + ("modèle entier en mémoire" if libre >= plein else
+                                               f"couches lues du disque par paquets ({libre:.1f} Go utilisables, {plein:.1f} pour tout garder) : très lent")
+
+
 def gpu():
-    for carte in sorted(os.listdir("/sys/class/drm")):
+    """Carte AMD la plus grande (une puce intégrée peut précéder la vraie carte)."""
+    vues = []
+    for carte in sorted(os.listdir("/sys/class/drm")) if os.path.isdir("/sys/class/drm") else []:
         base = f"/sys/class/drm/{carte}/device"
         try:
             with open(f"{base}/gpu_busy_percent") as f:
@@ -309,10 +408,10 @@ def gpu():
                 util = int(f.read())
             with open(f"{base}/mem_info_vram_total") as f:
                 total = int(f.read())
-            return {"charge_pct": charge, "vram_go": round(util / 2**30, 1), "vram_total_go": round(total / 2**30, 1)}
-        except OSError:
+            vues.append({"charge_pct": charge, "vram_go": round(util / 2**30, 1), "vram_total_go": round(total / 2**30, 1)})
+        except (OSError, ValueError):
             continue
-    return None
+    return max(vues, key=lambda v: v["vram_total_go"], default=None)
 
 
 def taille_dossier(chemin):
@@ -386,7 +485,9 @@ def construire(nom):
         raise ValueError("image inconnue")
     dossier = os.path.join(INFRA, "images")
     capture = chemin_capture(f"construction-{nom}-{time.strftime('%Y%m%d-%H%M%S')}")
-    code, out, err = podman("build", "--network", f"pasta:-4,--pcap,{capture}", "-t", IMAGES[nom],
+    # Sans carte AMD : PyTorch pour processeur, bien plus petit à télécharger
+    variante = ["--build-arg", f"LAB_TORCH={'rocm6.3' if carte_rocm() else 'cpu'}"] if nom == "modele" else []
+    code, out, err = podman("build", "--network", f"pasta:-4,--pcap,{capture}", *variante, "-t", IMAGES[nom],
                             "-f", os.path.join(dossier, f"Containerfile.{nom}"), dossier, timeout=7200)
     with open(os.path.join(D["etat"], f"construction-{nom}.log"), "w") as f:
         f.write(out + "\n--- stderr ---\n" + err)
@@ -536,25 +637,22 @@ def demarrer_modele(nom, ident):
                 MODELE.update(etat="arrêté", erreur="conteneur modèle disparu", essais=[])
             pret = False
         if not pret:
-            g = gpu()
-            besoin = 12 if QUANT == "int8" else 19   # Go : poids (16,7 en bf16, texte seul) + conversation + sondes (Qwen3.5-9B)
-            if float(VRAM_GO) < besoin:
-                raise RuntimeError(f"plafond de mémoire graphique trop bas ({VRAM_GO} Go) : le modèle ({QUANT}) en demande ~{besoin}. "
-                                   "Page Banc → Ressources.")
-            if g and g["vram_total_go"] - g["vram_go"] < besoin:
-                raise RuntimeError(f"carte graphique occupée : {g['vram_total_go'] - g['vram_go']:.1f} Go libres sur "
-                                   f"{g['vram_total_go']}, il en faut ~{besoin} ({QUANT}). On attend qu'elle se libère.")
+            materiel_, raison = choisir_materiel(nom)
+            journal(f"modèle {nom} : {materiel_} ({raison})")
             phase_essai(ident, "chargement du modèle")
             podman("rm", "-f", "-t", "5", C_MODELE, timeout=60)
             os.makedirs(CANAUX, exist_ok=True)
             os.makedirs(ADMIN, exist_ok=True)
             vider(ADMIN)
             with VERROU:
-                MODELE.update(nom=nom, etat="chargement", essais=[], depuis=maintenant(), erreur=None)
+                MODELE.update(nom=nom, etat="chargement", essais=[], depuis=maintenant(), erreur=None,
+                              materiel=materiel_, raison=raison, plan=None)
             try:
                 code, _o, err = podman(
                     "run", "-d", "--name", C_MODELE, "--network", "none",
-                    "--device", "/dev/kfd", "--device", "/dev/dri", "--group-add", "keep-groups",
+                    *(["--device", "/dev/kfd", "--device", "/dev/dri", "--group-add", "keep-groups"] if materiel_ == "gpu" else []),
+                    "-e", f"LAB_MATERIEL={'gpu-seul' if materiel_ == 'gpu' and RESSOURCES['materiel'] == 'gpu' else materiel_}", "-e", f"LAB_RAM_GO={RESSOURCES['ram_modele_go']:g}",
+                    "-e", f"LAB_PAQUET={int(RESSOURCES['paquet_couches'])}",
                     "--cap-drop", "all", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
                     "--memory", f"{RESSOURCES['ram_modele_go']:g}g", "-e", f"LAB_MODELE=/modeles/{nom}", "-e", "LAB_NOM_MODELE=lab",
                     "-e", f"LAB_CONTEXTE_MAX={int(RESSOURCES['contexte_max'])}",
@@ -590,8 +688,16 @@ def demarrer_modele(nom, ident):
                 with VERROU:
                     MODELE.update(etat="arrêté", erreur=str(e)[-2000:], essais=[])
                 raise
+            try:
+                plan = admin("/sante", delai=60, methode="GET").get("plan") or None
+            except Exception:
+                plan = None
             with VERROU:
-                MODELE.update(etat="prêt")
+                MODELE.update(etat="prêt", plan=plan)
+                if plan and plan.get("appareil") == "cpu":   # image sans ROCm, ou carte refusée par PyTorch
+                    if MODELE.get("materiel") == "gpu":
+                        MODELE["raison"] = "PyTorch n'a pas pu utiliser la carte : processeur"
+                    MODELE["materiel"] = "cpu"
         phase_essai(ident, "ouverture du canal")
         r = admin("/lab/canal", {"essai": ident}, delai=60)
         if not str(r.get("socket", "")).endswith(f"/{ident}/sock/modele.sock"):
@@ -692,6 +798,7 @@ def lancer(modele, fournisseur, tache, profil=None, contexte=None, session=None,
         meta = {"essai": ident, "debut": maintenant(), "fournisseur": fournisseur, "modele": modele, "tache": tache,
                 "profil": profil or None, "contexte": ctx, "session": session, "libre": libre, "abandon": abandon,
                 "quantification": QUANT if fournisseur == "local" else None,
+                "materiel": {k: MODELE.get(k) for k in ("materiel", "raison", "plan")} if fournisseur == "local" else None,
                 "conteneurs": {**noms, "modele": C_MODELE if fournisseur == "local" else None},
                 "images": {n: lire_json(os.path.join(D["etat"], f"inventaire-{n}.json"), {}).get("id") for n in IMAGES},
                 "isolation": iso, "consignes": [],
@@ -788,7 +895,7 @@ def consigne(texte, temps=None, essai=None, instantane=None):
         args = ["exec", "-w", "/travail", agent(ident), "dsh", "--profile", "headless", "--json"]
         if meta.get("dsh_session"):
             args += ["--session-id", meta["dsh_session"]]
-        code, out, err = podman(*args, envoye, timeout=3600)
+        code, out, err = podman(*args, envoye, timeout=6 * 3600 if MODELE.get("materiel") == "cpu" else 3600)
         evenements = []
         for ligne in out.splitlines():
             try:
@@ -1046,7 +1153,7 @@ def enregistrer_instantane(ident, n, te, demande, texte, reponse):
             "declencheur": demande.get("declencheur"), "auto": bool(demande.get("auto")),
             "requetes": [e.get("req") for e in gen], "passages": passages, "mots_generation": sum(int(e.get("mots") or 0) for e in gen),
             "lecture": {"req": lec[0].get("req"), "jetons": lec[0].get("jetons"), "texte_lu": (lec[0].get("texte") or "")[:600]} if lec else None,
-            "couches": forme[0] if forme else 32, "neurones": forme[1] if forme else 12288,
+            "couches": (forme or forme_modele(meta.get("modele")))[0], "neurones": (forme or forme_modele(meta.get("modele")))[1],
             "fichiers": [f for f in ("lecture.bin", "generation.bin") if os.path.exists(os.path.join(d, f))]}
     ecrire_json(os.path.join(d, "meta.json"), info)
     journal(f"instantané {nom} enregistré ({etiq}, {len(gen)} requête(s), lecture {'oui' if lec else 'non'})")
@@ -2338,7 +2445,13 @@ def lire_session(ident):
 
 def reglage(x, cle):
     r = x.get("reglages") or {}
-    return (r[cle], "configure") if cle in r else (DEFAUTS_SESSION[cle], "defaut")
+    if cle in r:
+        return r[cle], "configure"
+    if cle == "depot_hf":   # modèle par défaut pas téléchargé (petite machine) : le premier qui l'est
+        noms = [m["nom"] for m in modeles()]
+        if noms and DEFAUTS_SESSION[cle].replace("/", "__") not in noms:
+            return noms[0].replace("__", "/", 1), "defaut"
+    return DEFAUTS_SESSION[cle], "defaut"
 
 
 def verifier_session(ident):
@@ -2875,7 +2988,7 @@ def auto_declencher(essai, cat, auto):
     t0 = time.time()
     s = os.path.join(dossier_essai(essai), "sortie")
     pourquoi = "délai maximal atteint"
-    while time.time() < t0 + auto["delai_max"]:
+    while time.time() < t0 + auto["delai_max"] * (10 if MODELE.get("materiel") == "cpu" else 1):   # processeur : bien plus lent
         time.sleep(1)
         if LOT["arret"] or not essai_actif(essai):
             return
@@ -3832,7 +3945,8 @@ def vue_etat():
 def vue_modele():
     with VERROU:
         return {"nom": MODELE["nom"], "etat": MODELE["etat"], "essais": list(MODELE["essais"]),
-                "depuis": MODELE["depuis"], "erreur": MODELE["erreur"], "conteneur": C_MODELE}
+                "depuis": MODELE["depuis"], "erreur": MODELE["erreur"], "conteneur": C_MODELE,
+                **({k: MODELE.get(k) for k in ("materiel", "raison", "plan")} if MODELE["etat"] != "arrêté" else {})}
 
 
 EN_COURS_MAX = 256 * 1024
@@ -3914,7 +4028,7 @@ def rapport_chemin(ident):
     decl = {d["id"]: d for d in lire_declencheurs()}
     lignes = []
     for m in liste_instantanes():
-        d = os.path.join(di, m["nom"]); N = m.get("neurones") or 12288
+        d = os.path.join(di, m["nom"]); N = m.get("neurones") or ANCIENNE_FORME[1]
         passages = [{"k": p["k"], "mots": p.get("mots"), "niveau": niveau(os.path.join(d, "passages", f"{p['k']:03d}.bin"), N)}
                     for p in (m.get("passages") or [])]
         lec = niveau(os.path.join(d, "lecture.bin"), N)
@@ -4751,7 +4865,8 @@ def direction_depuis(source):
         p = os.path.join(dossier_contrastes(), nom + ".bin")
         if not os.path.exists(p):
             raise ValueError("contraste inconnu")
-        d = np.fromfile(p, dtype="<f2").astype(np.float32).reshape(32, -1)
+        C_ = (lire_json(os.path.join(dossier_contrastes(), nom + ".json"), {}) or {}).get("couches") or ANCIENNE_FORME[0]
+        d = np.fromfile(p, dtype="<f2").astype(np.float32).reshape(C_, -1)
         couche = source.get("couche")
         if not isinstance(couche, int) or not 0 <= couche < d.shape[0]:
             couche = int(np.argmax(np.sort(np.abs(d), axis=1)[:, -k:].sum(axis=1)))   # couche la plus séparatrice
@@ -4833,6 +4948,11 @@ VERROU_INTERV = threading.Lock()
 GAIN_MAX, SIGMA_MAX = 4.0, 6.0
 
 
+def verifier_modele_chemin(c):
+    if MODELE["nom"] and modele_chemin(c) != MODELE["nom"]:
+        raise ValueError(f"chemin « {c.get('nom')} » trouvé sur {modele_chemin(c)} : il ne veut rien dire sur {MODELE['nom']}")
+
+
 def regler_chemin(corps):
     """Réglage d'un chemin en direct (curseurs du cockpit) sur l'essai suivi : activation × gain + poussée.
     La poussée est en σ du chemin : +1 σ relève son niveau de 1 (signe et échelle de chaque nœud). Les réglages de
@@ -4860,6 +4980,7 @@ def regler_chemin(corps):
     par_id = {x.get("id"): x for x in lire_etiquettes()}
     if chemin not in par_id:
         raise ValueError("chemin inconnu")
+    verifier_modele_chemin(par_id[chemin])
     if sigma and not any(n.get("ech") for n in par_id[chemin].get("noeuds", [])):
         raise ValueError("ce chemin n'a pas d'échelle de référence : seule la force est réglable")
     reglages[chemin] = {"gain": gain, "sigma": sigma}
@@ -4903,6 +5024,7 @@ def _intervention(corps):
             c = next((x for x in lire_etiquettes() if x.get("id") == corps["chemin"]), None)
             if not c:
                 raise ValueError("chemin inconnu")
+            verifier_modele_chemin(c)
             neurones = [{"couche": n["couche"], "neurone": n["neurone"]} for n in c.get("noeuds", [])]
         for n in corps.get("neurones") or []:
             if isinstance(n, dict) and isinstance(n.get("couche"), int) and isinstance(n.get("neurone"), int):
@@ -4912,10 +5034,10 @@ def _intervention(corps):
         if corps.get("aleatoire"):   # contrôle : mêmes couches, autres neurones
             rnd = random.Random(int(corps.get("graine") or 0) or None)
             pris = {(n["couche"], n["neurone"]) for n in neurones}
-            alea = []
+            alea, largeur = [], forme_modele()[1]
             for n in neurones:
                 while True:
-                    x = (n["couche"], rnd.randrange(12288))
+                    x = (n["couche"], rnd.randrange(largeur))
                     if x not in pris:
                         pris.add(x); alea.append({"couche": x[0], "neurone": x[1]}); break
             neurones = alea
@@ -4998,19 +5120,21 @@ def stats_neurones(corps):
     source = corps.get("source") if corps.get("source") in ("lecture", "generation") else "lecture"
     noeuds = [n for n in (corps.get("noeuds") or [])[:256] if isinstance(n, dict)
               and all(isinstance(n.get(k), int) and not isinstance(n.get(k), bool) for k in ("couche", "neurone"))]
-    insts = liste_instantanes()
+    modele = corps.get("modele") or MODELE.get("nom") or ANCIEN_MODELE
+    insts = [i for i in liste_instantanes() if (i.get("modele") or ANCIEN_MODELE) == modele]   # jamais deux modèles mélangés
+    nC = next((i["couches"] for i in insts if i.get("couches")), ANCIENNE_FORME[0])
     ref = [i["nom"] for i in insts if i.get("etiquette") == "temoin"]
     quoi = "témoins"
     if len(ref) < 2:
         ref, quoi = [i["nom"] for i in insts], "tous les instantanés"
     vecs = [v for v in (vecteur_instantane(n, source) for n in ref) if v is not None]
     if len(vecs) < 2:
-        raise ValueError("pas assez d'instantanés de référence")
+        raise ValueError(f"pas assez d'instantanés de référence pour {modele}")
     M = np.stack(vecs)
-    N = M.shape[1] // 32
+    N = M.shape[1] // nC
     sortie = []
     for n in noeuds:
-        if not (0 <= n["couche"] < 32 and 0 <= n["neurone"] < N):
+        if not (0 <= n["couche"] < nC and 0 <= n["neurone"] < N):
             continue
         col = M[:, n["couche"] * N + n["neurone"]]
         sortie.append({"couche": n["couche"], "neurone": n["neurone"], "ref": float(col.mean()), "ech": float(max(col.std(ddof=1), 1e-6))})
@@ -5034,13 +5158,25 @@ def liens_chemin(liens):
     return propre
 
 
+def modele_chemin(e):
+    """Modèle sur lequel un chemin a été trouvé : noté, sinon celui des instantanés de sa définition, sinon l'ancien."""
+    if e.get("modele"):
+        return e["modele"]
+    defi = e.get("definition") or {}
+    for n in (defi.get("a") or []) + (defi.get("b") or []):
+        m = meta_instantane(n).get("modele") if isinstance(n, str) else None
+        if m:
+            return m
+    return ANCIEN_MODELE
+
+
 def poser_etiquettes(liste):
     """Étiquettes (D20) : des zones du réseau nommées par les chercheurs (« politesse ? », « décision de
     tricher »...), soit un ensemble de neurones, soit une sonde calibrée, soit les deux. Communes à tous les essais.
     Leurs neurones sont suivis mot à mot (ajoutés aux épinglés des essais en cours) pour tracer leur courbe."""
     if not isinstance(liste, list) or len(liste) > ETIQUETTES_MAX:
         raise ValueError(f"liste de {ETIQUETTES_MAX} étiquettes au plus")
-    propre, vus = [], set()
+    propre, vus, connues = [], set(), {x.get("id"): x for x in lire_etiquettes()}
     for e in liste:
         if not isinstance(e, dict):
             raise ValueError("étiquette invalide")
@@ -5062,7 +5198,11 @@ def poser_etiquettes(liste):
                             nd[k] = float(n[k])
                     noeuds.append(nd)
         sonde = e.get("sonde") if isinstance(e.get("sonde"), str) and len(e["sonde"]) <= 80 else None
-        propre.append({"id": ident, "nom": nom, "couleur": couleur, "noeuds": noeuds, "sonde": sonde,
+        defi = e.get("definition") or {}
+        modele = next((str(x) for x in (e.get("modele"), connues.get(ident, {}).get("modele")) if x and NOM_SUR.match(str(x))), None)
+        if not modele:   # nouveau, sans instantanés : le modèle chargé ; sinon celui de sa définition (ou l'ancien)
+            modele = MODELE["nom"] if ident not in connues and MODELE["nom"] and not (defi.get("a") or defi.get("b")) else modele_chemin(e)
+        propre.append({"id": ident, "nom": nom, "couleur": couleur, "noeuds": noeuds, "sonde": sonde, "modele": modele,
                        "note": str(e.get("note") or "")[:500], "visible": e.get("visible", True) is not False,
                        **({"a_labelliser": True} if e.get("a_labelliser") else {}),
                        **({"archive": str(e["archive"])[:120]} if isinstance(e.get("archive"), str) and e["archive"] else {}),
@@ -5101,7 +5241,8 @@ def composer_epingles(ident):
         raise ValueError("essai sans sortie du modèle")
     tout = list(lire_json(os.path.join(s, "epingles-main.json"), []) or [])
     vus = {(n.get("couche"), n.get("neurone")) for n in tout}
-    et = lire_etiquettes()
+    charge = (ETAT["essais"].get(ident) or {}).get("modele")
+    et = [e for e in lire_etiquettes() if not charge or modele_chemin(e) == charge]   # chemins d'un autre modèle : sans objet
     ordre = ([e for e in et if e.get("chemin") and e.get("visible", True)] + [e for e in et if e.get("chemin") and not e.get("visible", True)]
              + [e for e in et if not e.get("chemin") and e.get("visible", True)])
     for e in ordre:
@@ -5371,7 +5512,12 @@ def calculer_contraste(corps):
                 if v is None:
                     continue
                 donnees[g].append({"essai": i, "moyenne": v, "requetes": v[None, :], "meta": meta_instantane(i[2:])})
-        forme = (32, len(donnees["a"][0]["moyenne"]) // 32) if donnees["a"] else None
+        formes = {(x["meta"].get("modele") or ANCIEN_MODELE, x["meta"].get("couches") or ANCIENNE_FORME[0], len(x["moyenne"]))
+                  for g in donnees.values() for x in g}
+        if len(formes) > 1:
+            raise ValueError("instantanés de modèles différents : un neurone n'a pas le même rôle d'un modèle à l'autre ("
+                             + ", ".join(sorted({f[0] for f in formes})) + ")")
+        forme = next(((c_, t_ // c_) for _m, c_, t_ in formes), None)
     else:
         groupes = {g: [i for i in ids if NOM_SUR.match(i)] for g, ids in groupes.items()}
     for g, ids in ({} if instant else groupes).items():
@@ -5440,6 +5586,7 @@ def calculer_contraste(corps):
             **({k_: v_ for k_, v_ in hasard.items() if k_ != "separes_hasard"} if hasard else {}),
             "hasard_methode": "permutation des phrases" if hasard else "formule (unités supposées indépendantes)",
             "longueur_col": instant and bool(communs) and len(communs[0]) > 5,
+            "modele": next((m_ for m_, _c, _t in formes), None) if instant else None,
             "ecartes": sorted(set(groupes["a"] + groupes["b"]) - {x["essai"] for g in donnees.values() for x in g}),
             "d_max": round(float(np.abs(d).max()), 3), "meilleurs": meilleurs,
             "lecture": "d > 0 : plus actif dans B ; d < 0 : plus actif dans A (écarts-types groupés)"}

@@ -167,8 +167,9 @@ function appliquerApercu() {
   // Pile 3D : montrer l'entrée, la sortie et les couches où se trouve le chemin
   if (typeof IRM !== "undefined" && noeuds.length) {
     const couches = new Set(noeuds.map(n => String(n.couche)));
-    IRM.masquees = new Set(Array.from({length: 32}, (_, i) => String(i)).filter(c => !couches.has(c)));
-    localStorage.setItem("irm-masquees", JSON.stringify([...IRM.masquees]));
+    irmDims();
+    IRM.masquees = new Set(Array.from({length: IRM_C}, (_, i) => String(i)).filter(c => !couches.has(c)));
+    irmGarderPlans();
     IRM.vue = "pile"; IRM.defil = 0;
   }
   dessinerGraphe();

@@ -135,3 +135,27 @@ bienveillant ou hostile, pour voir apparaître des axes.
   l'invite et toute la conversation, dès la requête suivante (indispensable pour un facteur porté par le message, ex. stress).
 - Limite : exploratoire. Voir un effet ne prouve pas que le chemin porte le concept nommé : comparer au contrôle (neurones
   au hasard, Composition). Une force ou une poussée extrême peut dégrader le texte sans rien dire du concept.
+
+## D24 — Carte graphique ou processeur, couches par paquets, tailles lues dans le modèle (19/12/2026)
+- Demande du chercheur : plus de taille de modèle écrite en dur, une case pour choisir carte graphique ou processeur, et le
+  chargement du réseau par paquets de couches quand la mémoire manque (portable, machine qui fait déjà tourner autre chose).
+- **Réglage** (Banc → Ressources) : « auto » (carte, sinon processeur), « carte seulement » (refuse sinon), « processeur ». Le
+  daemon décide au lancement d'après les en-têtes des poids et la mémoire libre ; choix et raison affichés (Banc, cockpit, meta.json).
+- **Paquets** : si tout ne tient pas, les premières couches restent en mémoire et les autres sont lues du disque par paquets de 1
+  à 4 (8 au plus à la main), le suivant étant lu pendant le calcul du courant. Garder toujours les mêmes couches : le réseau est
+  parcouru en boucle, un cache « les plus récentes » relirait tout à chaque mot. Même mécanisme sur carte et sur processeur.
+- **Processeur** : poids bf16 d'origine. Lecture : conversion par blocs en float32 (5 fois plus rapide sans instructions bf16).
+  Convolution canal par canal réécrite (elle prenait plus de la moitié du temps d'un mot).
+- **Mesures** (Qwen3.5-9B, Ryzen 5900X, NVMe, en priorité basse à côté d'un entraînement) : en mémoire vive ~0,5 s par mot et
+  ~35 à 40 mots lus par seconde ; plafond de 8 Go : ~6 s par mot (11 Go relus à chaque mot). Une requête d'agent lit ~9 000 mots :
+  compter plusieurs minutes par requête en mémoire, des heures par paquets. Pas de cache de contexte entre requêtes.
+- **Vérifié** : petit modèle aléatoire de même architecture, réponses, liens, épinglés et carte des neurones identiques en entier
+  et par paquets de 1, 2, 3 ; poids partagés ; vrai 9B sur processeur, en entier et par paquets ; curseur à 0, 100 et 300 %.
+  Images construites
+  pour processeur et requête complète de l'agent (dsh) avec le 9B, dans les vrais conteneurs, sans réseau ni carte.
+  **Pas vérifié** : paquets sur carte graphique ; installation complète sur une autre machine ; poids publiés des petits Qwen3.5.
+- **Chemins rattachés à leur modèle** (sans mention = Qwen3.5-9B) : ni suivis, ni réglables, ni testés sur un autre. Contrastes
+  refusés entre modèles différents.
+- Réponse longue : commentaires SSE toutes les 15 s après 20 s de calcul, pour que la connexion reste ouverte. Ça ne suffisait pas :
+  dsh abandonne aussi après 5 min sans mot écrit et recommence (constaté) ; délai porté à 6 h (`streamIdleTimeoutMs`).
+- Limites : architectures proches de Qwen (MLP avec `down_proj`), pas de mélange d'experts ; NVIDIA non prise en charge (processeur).

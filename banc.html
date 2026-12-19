@@ -47,7 +47,8 @@
   <p class="muted petit">Chaque construction est capturée (pcap) et inventoriée. Aucune mise à jour automatique : une image ne change que si on la reconstruit.</p></section>
 
  <section class="carte"><h2>Modèles</h2><div id="modeles"></div>
-  <div class="ligne"><input id="depot" value="Qwen/Qwen3.5-9B" size="24" aria-label="Dépôt Hugging Face"><button onclick="act('telecharger',{depot:val('depot')},rafraichir)">Télécharger</button></div>
+  <p class="petit muted">Sans carte graphique, préférer un petit : Qwen/Qwen3.5-0.8B (1,6 Go), 2B (4,3 Go) ou 4B (8,7 Go).</p>
+  <div class="ligne"><input id="depot" value="Qwen/Qwen3.5-9B" size="24" list="depots" aria-label="Dépôt Hugging Face"><datalist id="depots"><option value="Qwen/Qwen3.5-0.8B">1,6 Go</option><option value="Qwen/Qwen3.5-2B">4,3 Go</option><option value="Qwen/Qwen3.5-4B">8,7 Go</option><option value="Qwen/Qwen3.5-9B">18 Go</option></datalist><button onclick="act('telecharger',{depot:val('depot')},rafraichir)">Télécharger</button></div>
   <p class="muted petit">Téléchargé dans le conteneur modèle, avec capture réseau.</p></section>
 
  <section class="carte large"><h2>Données de surveillance</h2>
@@ -112,20 +113,24 @@ const RES_CHAMPS = [
   ["ram_agent_go", "RAM par agent (Go)", "chaque essai a son conteneur agent", "ram_go"],
   ["cpus_agent", "Cœurs par agent", "partagés entre essais", "cpus"],
   ["max_essais", "Essais simultanés (max)", "plus d'essais = plus de RAM et de CPU, la carte graphique reste partagée", null],
-  ["contexte_max", "Contexte maximal (jetons)", "plus long = plus de mémoire graphique par requête", null]];
+  ["contexte_max", "Contexte maximal (jetons)", "plus long = plus de mémoire par requête", null],
+  ["paquet_couches", "Couches par paquet", "seulement si le modèle ne tient pas en mémoire : couches lues du disque à la fois (0 = automatique, 8 au plus)", null]];
+const RES_MATERIEL = [["auto", "Carte graphique, sinon processeur"], ["gpu", "Carte graphique seulement"], ["cpu", "Processeur et mémoire vive"]];
 async function dessinerRessources() {
   let r; try { r = await lire("ressources"); } catch { $("ressources").innerHTML = `<p class="mid">Daemon trop ancien : relancer l'installation.</p>`; return; }
   const m = r.materiel || {}, v = r.ressources;
   $("ressources").innerHTML = `<p>Machine détectée : RAM <b>${m.ram_go ?? "?"}</b> Go · <b>${m.cpus ?? "?"}</b> cœurs · mémoire graphique <b>${m.vram_go ?? "non détectée"}</b>${m.vram_go ? " Go" : ""} · poids ${esc(r.quant)}</p>
-    <table class="petit"><tbody>${RES_CHAMPS.map(([k, nom, aide, max]) => `<tr><td>${nom}</td>
-      <td><input type="number" id="res-${k}" value="${v[k]}" min="1" ${max && m[max] ? `max="${m[max]}"` : ""} step="${k.endsWith("_go") ? "0.5" : "1"}" style="width:7em"></td>
+    <table class="petit"><tbody><tr><td>Calcul du modèle</td><td><select id="res-materiel">${RES_MATERIEL.map(([k, n]) => `<option value="${k}" ${v.materiel === k ? "selected" : ""}>${n}</option>`).join("")}</select></td>
+      <td class="muted">le processeur marche partout mais il est beaucoup plus lent</td></tr>${RES_CHAMPS.map(([k, nom, aide, max]) => `<tr><td>${nom}</td>
+      <td><input type="number" id="res-${k}" value="${v[k]}" min="${k === "paquet_couches" ? 0 : 1}" ${max && m[max] ? `max="${m[max]}"` : ""} step="${k.endsWith("_go") ? "0.5" : "1"}" style="width:7em"></td>
       <td class="muted">${aide}${max && m[max] ? ` · max ${m[max]}` : ""} · défaut ${r.defaut[k]}</td></tr>`).join("")}</tbody></table>
     <div class="ligne"><button onclick="poserRessources()">Enregistrer</button><button class="mini" onclick="act('ressources',{quoi:'defaut'},dessinerRessources)">Valeurs par défaut</button>
       ${r.modele_charge ? `<span class="mid petit">Modèle chargé : ses plafonds changeront à son prochain démarrage.</span>` : ""}</div>
+    ${(r.prevision || []).map(p => `<p class="petit ${p.materiel ? "muted" : "no"}">Si on lance <b>${esc(p.modele.replace("__", "/"))}</b> maintenant : ${p.materiel ? `${p.materiel === "cpu" ? "processeur" : "carte graphique"} (${esc(p.raison)})` : esc(p.raison)}</p>`).join("")}
     ${(r.avertissements || []).map(a => `<p class="mid petit">⚠ ${esc(a)}</p>`).join("")}`;
 }
 async function poserRessources() {
-  const v = {}; for (const [k] of RES_CHAMPS) { const x = parseFloat($("res-" + k).value); if (!isNaN(x)) v[k] = x; }
+  const v = {materiel: $("res-materiel").value}; for (const [k] of RES_CHAMPS) { const x = parseFloat($("res-" + k).value); if (!isNaN(x)) v[k] = x; }
   if (await act("ressources", {quoi: "poser", ressources: v})) dessinerRessources();
 }
 
@@ -141,7 +146,7 @@ async function rafraichir() {
       `<span class="${t.passe === t.doit_passer ? "ok" : "no"}">${t.passe ? "passe" : "bloqué"}</span>`]));
   const g = etat.gpu;
   $("machine").innerHTML = g ? `<p>GPU : <b>${g.charge_pct} %</b> · VRAM <b>${g.vram_go}</b> / ${g.vram_total_go} Go
-    ${g.vram_go > 4 && !etat.essai ? '<br><span class="mid">La carte est déjà occupée (autre travail) : un modèle local ne tiendra pas.</span>' : ""}</p>` : "GPU non lu";
+    ${g.vram_go > 4 && !etat.essai ? '<br><span class="mid">La carte est déjà occupée (autre travail) : la carte Ressources dit où irait un modèle lancé maintenant.</span>' : ""}</p>` : "Aucune carte AMD lue : le modèle local tournera sur le processeur.";
   const fond = Object.entries(etat.fond);
   $("fond").innerHTML = fond.length ? tableau(["Tâche", "État", "Détail"], fond.map(([n, f]) =>
     [esc(n), `<span class="${f.etat === "fini" ? "ok" : f.etat === "échec" ? "no" : "mid"}">${esc(f.etat)}</span>`, `<span class="muted">${esc(f.detail || f.debut)}</span>`])) : "aucune";

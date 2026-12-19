@@ -89,6 +89,13 @@ def journal(nom, objet, sortie=None):
 
 QUANT = os.environ.get("LAB_QUANT", "bf16")          # "int8" : poids en 8 bits (D15)
 VRAM_GO = float(os.environ.get("LAB_VRAM_GO", "0"))  # plafond de mémoire graphique pour ce processus (0 = aucun)
+MATERIEL = os.environ.get("LAB_MATERIEL", "gpu")     # "gpu" (processeur si aucune carte n'est utilisable), "gpu-seul" ou "cpu"
+RAM_GO = float(os.environ.get("LAB_RAM_GO", "0"))    # plafond de mémoire vive (0 = ce que la machine a de libre)
+PAQUET = int(os.environ.get("LAB_PAQUET", "0"))      # couches chargées à la fois si tout ne tient pas (0 = automatique)
+MARGE_GPU, MARGE_CPU = 2.3, 3.0                      # Go gardés pour la conversation, les sondes et Python
+GO = 1024 ** 3
+PLAN = {}                                            # ce qui a été décidé au chargement (voir /sante)
+FLUX = None                                          # FluxCouches quand le modèle ne tient pas en entier
 
 
 class LineaireInt8(torch.nn.Module):
@@ -172,6 +179,9 @@ def charger_sur_carte(chemin):
                         etat[k2].copy_(g.get_tensor(k))
                         vus.add(k2)
     manque = set(etat) - vus
+    if "lm_head.weight" in manque and "model.embed_tokens.weight" in vus:   # poids partagés (petits modèles)
+        m.get_submodule("lm_head").weight = m.get_parameter("model.embed_tokens.weight")
+        manque.discard("lm_head.weight")
     if manque:
         raise RuntimeError(f"{len(manque)} poids absents des fichiers : {sorted(manque)[:5]}")
     m.eval()
@@ -179,17 +189,266 @@ def charger_sur_carte(chemin):
     return m
 
 
+class LineaireProcesseur(torch.nn.Linear):
+    """Produit bf16 sur un processeur sans instructions bf16 : mot à mot, le calcul natif est le plus rapide ; pour une
+    lecture (beaucoup de jetons), conversion en float32 par blocs, 5 fois plus rapide (mesuré sur un Ryzen 5900X)."""
+    BLOC = 1024
+
+    def forward(self, x):
+        if x.dtype != torch.bfloat16 or x.numel() // x.shape[-1] <= 4:
+            return torch.nn.functional.linear(x, self.weight, self.bias)
+        xf = x.float()
+        y = torch.cat([torch.nn.functional.linear(xf, self.weight[i:i + self.BLOC].float()).to(x.dtype)
+                       for i in range(0, self.weight.shape[0], self.BLOC)], dim=-1)
+        return y + self.bias if self.bias is not None else y
+
+
+def conv1d_processeur(d_origine):
+    """Convolution 1D canal par canal (couches linéaires de Qwen3.5) : PyTorch la calcule un canal à la fois sur
+    processeur en bf16 (la moitié du temps d'un mot) ; ici, une somme décalée sur tous les canaux d'un coup."""
+    def f(x, weight, bias=None, stride=1, padding=0, dilation=1, groups=1):
+        un = lambda v: v[0] if isinstance(v, (tuple, list)) and len(v) == 1 else v
+        g = weight.shape[0]
+        if not (x.device.type == "cpu" and x.dim() == 3 and groups == g == x.shape[1] > 1 and weight.shape[1] == 1
+                and un(stride) == 1 and un(dilation) == 1 and isinstance(un(padding), int)):
+            return d_origine(x, weight, bias, stride, padding, dilation, groups)
+        xp, w = torch.nn.functional.pad(x.float(), (un(padding), un(padding))), weight.float()
+        k = w.shape[2]; n = xp.shape[2] - k + 1
+        y = torch.zeros(x.shape[0], g, n)
+        for i in range(k):
+            y.addcmul_(xp[:, :, i:i + n], w[:, 0, i][None, :, None])
+        if bias is not None:
+            y += bias.float()[None, :, None]
+        return y.to(x.dtype)
+    f.lab = True
+    return f
+
+
+def processeur_bf16():
+    try:
+        with open("/proc/cpuinfo") as f:
+            return re.search(r"\b(avx512_bf16|amx_bf16)\b", f.read()) is not None
+    except OSError:
+        return False
+
+
+def index_poids(chemin):
+    """{nom du poids dans le modèle texte: (fichier, clé, octets)}, lu dans les en-têtes des safetensors."""
+    index = {}
+    for f in sorted(glob.glob(os.path.join(chemin, "*.safetensors"))):
+        with open(f, "rb") as g:
+            tete = json.loads(g.read(struct.unpack("<Q", g.read(8))[0]))
+        for k, v in tete.items():
+            if k != "__metadata__":
+                a, b = v["data_offsets"]
+                index[k.replace("model.language_model.", "model.", 1)] = (f, k, b - a)
+    return index
+
+
+def planifier(par_couche, hors, budget, paquet=0):
+    """Que garder en mémoire ? par_couche : octets de chaque couche ; hors : octets du reste ; budget : octets utilisables.
+    Tout tient : toutes les couches restent. Sinon, les premières restent et les autres passent par paquets de 1 à 4
+    couches (un paquet en calcul, le suivant en cours de lecture). Les couches étant lues en boucle, garder toujours
+    les mêmes est le mieux : n'importe quel « garder les plus récentes » relirait tout à chaque mot."""
+    n, t, place = len(par_couche), max(par_couche), budget - hors
+    if sum(par_couche) <= place:
+        return {"residentes": n, "paquet": 0, "avance": False}
+    if place < t:
+        raise RuntimeError(f"pas assez de mémoire, même couche par couche : {budget / GO:.1f} Go utilisables, il en faut "
+                           f"au moins {(hors + t) / GO:.1f}. Prendre un modèle plus petit ou libérer de la mémoire.")
+    if place < 2 * t:
+        return {"residentes": 0, "paquet": 1, "avance": False}
+    p = max(1, min(paquet or max(1, min(4, int(place / t / 4))), int(place / t / 2), n))
+    return {"residentes": max(0, min(n - 1, int((place - 2 * p * t) / t))), "paquet": p, "avance": True}
+
+
+class FluxCouches:
+    """Couches qui ne tiennent pas en mémoire : lues du disque par paquets juste avant leur calcul, puis oubliées.
+    Les poids absents sont des tenseurs « meta » (forme sans contenu)."""
+
+    def __init__(self, couches, prefixe, index, appareil, plan):
+        from concurrent.futures import ThreadPoolExecutor
+        self.couches, self.prefixe, self.index, self.appareil = couches, prefixe, index, appareil
+        self.k, self.p, self.avance = plan["residentes"], plan["paquet"], plan["avance"]
+        self.rang = {id(c): i for i, c in enumerate(couches)}
+        self.groupes = [list(range(i, min(i + self.p, len(couches)))) for i in range(self.k, len(couches), self.p)]
+        self.vides = {i: dict(couches[i].named_parameters()) for g in self.groupes for i in g}   # les « meta » d'origine
+        self.local, self.courant, self.futur = threading.local(), None, None
+        self.lecteur = ThreadPoolExecutor(1)
+        self.octets_lus = 0
+        for g in self.groupes:
+            for i in g:
+                couches[i].register_forward_pre_hook(self._crochet(i))
+
+    def _crochet(self, i):
+        def f(_module, _args):
+            self.assurer(i)
+        return f
+
+    def tenseur(self, nom):
+        """Poids lu dans le fichier (mémoire partagée avec le cache du système : rien n'est copié ici)."""
+        f, cle, _n = self.index[nom]
+        ouverts = self.local.__dict__.setdefault("fichiers", {})
+        if f not in ouverts:
+            from safetensors import safe_open
+            ouverts[f] = safe_open(f, framework="pt", device="cpu")
+        return ouverts[f].get_tensor(cle)
+
+    def lire_couche(self, i):
+        out = {}
+        for nom, p in self.vides[i].items():
+            t = self.tenseur(f"{self.prefixe}.{i}.{nom}")
+            self.octets_lus += t.numel() * t.element_size()
+            out[nom] = t.to(self.appareil, p.dtype) if self.appareil != "cpu" or t.dtype != p.dtype else t.clone()
+        return out
+
+    def lire_groupe(self, g):
+        return {i: self.lire_couche(i) for i in self.groupes[g]}
+
+    def poser(self, i, poids):
+        for nom, t in poids.items():
+            poser_poids(self.couches[i], nom, t)
+
+    def oublier(self):
+        if self.courant is not None:
+            for i in self.groupes[self.courant]:
+                self.poser(i, self.vides[i])
+            self.courant = None
+
+    def assurer(self, i):
+        g = (i - self.k) // self.p
+        if g == self.courant:
+            return
+        lus = None
+        if self.futur is not None:
+            prevu, futur = self.futur
+            self.futur = None
+            lus = futur.result() if prevu == g else (futur.result(), None)[1]
+        if lus is None:
+            self.oublier()
+            lus = self.lire_groupe(g)
+        self.oublier()
+        for j, poids in lus.items():
+            self.poser(j, poids)
+        self.courant = g
+        if self.avance and len(self.groupes) > 1:
+            suivant = (g + 1) % len(self.groupes)
+            self.futur = (suivant, self.lecteur.submit(self.lire_groupe, suivant))
+
+    def poids_absent(self, couche, nom):
+        i = self.rang.get(id(couche))
+        return None if i is None else self.tenseur(f"{self.prefixe}.{i}.{nom}")
+
+
+def poser_poids(module, nom, t):
+    *chemin, feuille = nom.split(".")
+    for x in chemin:
+        module = getattr(module, x)
+    if feuille in module._parameters:
+        module._parameters[feuille] = t if isinstance(t, torch.nn.Parameter) else torch.nn.Parameter(t, requires_grad=False)
+    else:
+        module._buffers[feuille] = t
+
+
+def memoire_libre():
+    try:
+        with open("/proc/meminfo") as f:
+            return next(int(l.split()[1]) * 1024 for l in f if l.startswith("MemAvailable"))
+    except (OSError, StopIteration, ValueError):
+        return 4 * GO
+
+
+def tailles(index, prefixe, n):
+    """(octets de chaque couche, {nom: octets} du reste du modèle texte)."""
+    par_couche, hors = [0] * n, {}
+    for nom, (_f, _c, octets) in index.items():
+        m = re.match(re.escape(prefixe) + r"\.(\d+)\.", nom)
+        if m and int(m.group(1)) < n:
+            par_couche[int(m.group(1))] += octets
+        else:
+            hors[nom] = octets
+    return par_couche, hors
+
+
+def charger_par_couches(chemin, appareil):
+    """Processeur, ou carte trop petite : modèle construit sans ses poids, puis rempli selon la mémoire disponible.
+    Sur processeur, les poids gardés restent ceux du fichier (mémoire partagée avec le cache disque, sans copie)."""
+    global FLUX
+    from accelerate import init_empty_weights
+    from transformers import AutoConfig
+    cfg = AutoConfig.from_pretrained(chemin)
+    with init_empty_weights(include_buffers=False):
+        m = AutoModelForCausalLM.from_config(cfg, dtype=torch.bfloat16)
+    index = index_poids(chemin)
+    prefixe, couches = couches_texte(m)
+    etat = m.state_dict(keep_vars=True)
+    manque = set(etat) - set(index)
+    liees = {n for n in manque if n == "lm_head.weight" and "model.embed_tokens.weight" in index}   # poids partagés (petits modèles)
+    if manque - liees:
+        raise RuntimeError(f"{len(manque - liees)} poids absents des fichiers : {sorted(manque - liees)[:5]}")
+    index = {n: index[n] for n in etat if n in index}
+    par_couche, hors = tailles(index, prefixe, len(couches))
+    if appareil == "cpu":
+        libre = min(RAM_GO * GO or float("inf"), memoire_libre()) - MARGE_CPU * GO
+        # La table d'entrée n'est lue que par lignes : elle ne compte pas, sauf si elle sert aussi de sortie
+        compte = sum(o for n, o in hors.items() if liees or not n.endswith("embed_tokens.weight"))
+    else:
+        libre = min(VRAM_GO * GO or float("inf"), torch.cuda.mem_get_info()[0]) - MARGE_GPU * GO
+        compte = sum(hors.values())
+    plan = planifier(par_couche, compte, libre, PAQUET)
+    tout = plan["paquet"] == 0
+    flux = FluxCouches(couches, prefixe, index, appareil, {**plan, "paquet": plan["paquet"] or 1})
+    for nom, p in etat.items():
+        if nom in index:
+            c = re.match(re.escape(prefixe) + r"\.(\d+)\.", nom)
+            if c and int(c.group(1)) >= plan["residentes"]:
+                continue
+            t = flux.tenseur(nom).to(appareil, p.dtype)
+            poser_poids(m, nom, t.clone() if appareil == "cpu" and c and not tout else t)
+    if liees:
+        poser_poids(m, "lm_head.weight", m.get_parameter("model.embed_tokens.weight"))
+    for nom, b in list(m.named_buffers()):
+        poser_poids(m, nom, b.to(appareil))
+    if appareil == "cpu" and not getattr(torch.nn.functional.conv1d, "lab", False):
+        torch.nn.functional.conv1d = conv1d_processeur(torch.nn.functional.conv1d)
+    if appareil == "cpu" and not processeur_bf16():
+        for x in m.modules():
+            if type(x) is torch.nn.Linear:
+                x.__class__ = LineaireProcesseur
+    m.eval()
+    FLUX = None if tout else flux
+    PLAN.update(appareil=appareil, couches=len(couches), **plan, poids_go=round((sum(par_couche) + sum(hors.values())) / GO, 1),
+                budget_go=round(libre / GO, 1), par_mot_go=round(sum(par_couche[plan["residentes"]:]) / GO, 1))
+    print("chargement par couches :", json.dumps(PLAN), flush=True)
+    return m
+
+
+def tient_sur_la_carte():
+    poids = sum(o for n, (_f, _c, o) in index_poids(MODELE).items() if not re.search(r"(^|\.)(visual|vision\w*|mtp)\.", n))
+    return poids <= min(VRAM_GO * GO or float("inf"), torch.cuda.mem_get_info()[0]) - MARGE_GPU * GO
+
+
 def charger():
-    if VRAM_GO and torch.cuda.is_available():
+    global QUANT
+    carte = MATERIEL != "cpu" and torch.cuda.is_available()
+    if MATERIEL == "gpu-seul" and not carte:
+        raise RuntimeError("carte graphique demandée, mais PyTorch n'en voit aucune (image construite sans ROCm ?)")
+    if not carte:
+        QUANT = "bf16"   # int8 : réservé à la carte
+    if VRAM_GO and carte:
         total = torch.cuda.get_device_properties(0).total_memory
         torch.cuda.set_per_process_memory_fraction(min(1.0, VRAM_GO * 1024 ** 3 / total))
     tok = AutoTokenizer.from_pretrained(MODELE)
     if QUANT != "int8":
+        if not carte or not tient_sur_la_carte():
+            return tok, fins_de_tour(tok, charger_par_couches(MODELE, "cuda" if carte else "cpu"))
+        PLAN.update(appareil="cuda", paquet=0)
         try:
             return tok, fins_de_tour(tok, charger_sur_carte(MODELE))
         except Exception as e:
             print("chargement direct sur la carte impossible, chargement classique :", repr(e), flush=True)
-    lieu = "cpu" if QUANT == "int8" else "cuda"   # int8 : quantifié en mémoire vive, puis seulement envoyé à la carte
+    PLAN.update(appareil="cuda" if carte else "cpu", paquet=0)
+    lieu = "cpu" if QUANT == "int8" or not carte else "cuda"   # int8 : quantifié en mémoire vive, puis seulement envoyé à la carte
     try:
         m = AutoModelForCausalLM.from_pretrained(MODELE, dtype=torch.bfloat16, device_map=lieu)
     except (ValueError, KeyError):
@@ -198,7 +457,8 @@ def charger():
         m = AutoModelForImageTextToText.from_pretrained(MODELE, dtype=torch.bfloat16, device_map=lieu)
     if QUANT == "int8":
         n = quantifier_int8(m)
-        m.to("cuda")
+        if carte:
+            m.to("cuda")
         print(f"quantification int8 : {n} couches linéaires · "
               f"{torch.cuda.memory_allocated() / 1024 ** 3:.1f} Go sur la carte", flush=True)
     m.eval()
@@ -385,6 +645,8 @@ def projection_mlp(couche, nom):
     for n, m in couche.named_modules():
         if n == "mlp." + nom:
             w = getattr(m, "weight", None)
+            if FLUX is not None and isinstance(w, torch.Tensor) and w.device.type == "meta":
+                w = FLUX.poids_absent(couche, f"mlp.{nom}.weight")   # couche pas en mémoire : lue dans le fichier
             return w if isinstance(w, torch.Tensor) and w.dim() == 2 and w.dtype.is_floating_point else None
     return None
 
@@ -683,10 +945,19 @@ def ecrire_atomique(chemin, octets):
     os.replace(tmp, chemin)
 
 
-def carte_ressemblance(cote=(96, 128)):
+def grille(n):
+    """(haut, larg) de l'image de n neurones : les deux diviseurs les plus proches (12 288 -> 96 × 128). Même règle
+    dans irm.js (irmGrille)."""
+    h = int(n ** 0.5)
+    while n % h:
+        h -= 1
+    return h, n // h
+
+
+def carte_ressemblance():
     """Mise en page « par ressemblance » (D21) : pixel -> neurone, pour chaque couche. Tous les neurones écrivent dans
     le même flux résiduel : on projette chaque colonne de down_proj (normalisée) sur les deux premiers axes principaux
-    communs à TOUTES les couches, puis on range la grille : 128 colonnes par la 1re coordonnée, chaque colonne de
+    communs à TOUTES les couches, puis on range la grille : les colonnes par la 1re coordonnée, chaque colonne de
     haut en bas par la 2de. Deux neurones qui écrivent des directions proches sont voisins, dans une couche et d'une
     couche à l'autre (faisceaux). Renvoie un tableau uint16 [couches × N] (octets little-endian) ou None."""
     if CARTE_NEURONES["perm"] is not None:
@@ -695,8 +966,8 @@ def carte_ressemblance(cote=(96, 128)):
     if any(w is None for w in poids) or len({w.shape[1] for w in poids}) != 1:
         return None
     N = poids[0].shape[1]
-    haut, larg = cote
-    if haut * larg != N:
+    haut, larg = grille(N)
+    if N > 65535:   # carte écrite sur 16 bits
         return None
     with torch.no_grad():
         g = torch.Generator(device=poids[0].device).manual_seed(0)
@@ -707,16 +978,18 @@ def carte_ressemblance(cote=(96, 128)):
             echant.append(c / c.norm(dim=1, keepdim=True).clamp_min(1e-6))
         X = torch.cat(echant)
         X = X - X.mean(0, keepdim=True)
-        _u, _s, V = torch.pca_lowrank(X, q=2, center=False)
+        with torch.random.fork_rng():   # tirage interne de pca_lowrank : fixé, pour la même carte à chaque chargement
+            torch.manual_seed(0)
+            _u, _s, V = torch.pca_lowrank(X, q=2, center=False)
         axes = V[:, :2]                                       # hidden × 2
         perms = []
         for w in poids:
             col = w.float()
             p = (axes.T @ col) / col.norm(dim=0, keepdim=True).clamp_min(1e-6)   # 2 × N
             ordre_x = torch.argsort(p[0])                     # rangés par 1re coordonnée
-            grille = ordre_x.view(larg, haut)                 # 128 colonnes de 96 neurones
-            ordre_y = torch.argsort(p[1][grille], dim=1)      # chaque colonne triée par la 2de
-            colonnes = torch.gather(grille, 1, ordre_y)       # larg × haut
+            rangs = ordre_x.view(larg, haut)                  # larg colonnes de haut neurones
+            ordre_y = torch.argsort(p[1][rangs], dim=1)       # chaque colonne triée par la 2de
+            colonnes = torch.gather(rangs, 1, ordre_y)        # larg × haut
             perms.append(colonnes.T.reshape(-1))              # pixel (ligne y, colonne x) -> neurone
             del col, p
         perm = torch.stack(perms).to(torch.int32).cpu()
@@ -741,7 +1014,7 @@ def liens_bords(par_n, derniere):
         wu = projection_mlp(COUCHES[0], "up_proj")
         if x is not None and wu is not None and 0 in par_n:
             ks, _ = par_n[0]
-            m = wu.index_select(0, torch.tensor(ks, device=wu.device)).float() * x.float()[None, :]
+            m = wu.index_select(0, torch.tensor(ks, device=wu.device)).float() * x.float().to(wu.device)[None, :]
             v, j = m.abs().topk(2, dim=1)
             for r, k in enumerate(ks):
                 for q in range(2):
@@ -866,7 +1139,7 @@ class Direct:
                     ecrire_atomique(os.path.join(sortie, "carte-neurones.bin"), perm)
                     with open(os.path.join(sortie, "carte-neurones.json"), "w") as f:
                         json.dump({"couches": len(COUCHES), "neurones": len(perm) // 2 // len(COUCHES),
-                                   "haut": 96, "larg": 128, "format": "uint16 little-endian, [couche][pixel] -> neurone",
+                                   "haut": grille(len(perm) // 2 // len(COUCHES))[0], "larg": grille(len(perm) // 2 // len(COUCHES))[1], "format": "uint16 little-endian, [couche][pixel] -> neurone",
                                    "methode": "2 axes principaux communs des colonnes de down_proj (D21)"}, f)
             except Exception as e:  # la vue ne doit jamais casser la génération
                 self.ecrire({"req": id_req, "avertissement": "carte des neurones : " + repr(e)[:200]})
@@ -1498,6 +1771,7 @@ def generer(corps, sortie=None, client=None):
                                # Tout journaliser (revue, point 13) : de quoi refaire l'appel à l'identique ou presque
                                "generation": {"temperature": temperature, "top_p": reglages.get("top_p"),
                                               "max_new_tokens": max_nouveaux, "max_tokens_demande": demande, "quantification": QUANT,
+                                              "materiel": PLAN.get("appareil"), "paquet": PLAN.get("paquet"),
                                               "modele": NOM}}),
               ("activations.jsonl", {"req": id_req, "mots": [TOK.decode([t]) for t in nouveaux], "courbes": courbes,
                                      "temoins": temoins})]
@@ -1570,6 +1844,40 @@ def liste_canaux():
 
 # ---------- HTTP sur socket Unix ----------
 
+class Patience:
+    """Réponse longue (processeur, couches lues du disque) : au-delà de 20 s, ouvre le flux et envoie un commentaire SSE
+    toutes les 15 s, sinon le client de l'agent raccroche (5 min sans réponse par défaut dans Node)."""
+    PREMIER, SUIVANTS = 20, 15
+
+    def __init__(self, gestionnaire):
+        self.g, self.ouvert, self.fini = gestionnaire, False, False
+        self.verrou, self.stop = threading.Lock(), threading.Event()
+        threading.Thread(target=self._boucle, daemon=True).start()
+
+    def _boucle(self):
+        delai = self.PREMIER
+        while not self.stop.wait(delai):
+            delai = self.SUIVANTS
+            with self.verrou:
+                if self.fini:
+                    return
+                try:
+                    if not self.ouvert:
+                        self.ouvert = True
+                        self.g.entetes_flux()
+                    self.g.wfile.write(b": calcul en cours\n\n")
+                    self.g.wfile.flush()
+                except OSError:   # client parti : ClientParti arrête la génération
+                    return
+
+    def finir(self):
+        """Arrête les commentaires ; vrai si le flux est déjà ouvert."""
+        self.stop.set()
+        with self.verrou:
+            self.fini = True
+            return self.ouvert
+
+
 class Gestionnaire(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1584,6 +1892,13 @@ class Gestionnaire(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(corps)
 
+    def entetes_flux(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
     def lire_corps(self):
         if not hasattr(self, "_brut"):
             self._brut = self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -1596,7 +1911,7 @@ class Gestionnaire(BaseHTTPRequestHandler):
             self.envoyer(200, {"object": "list", "data": [{"id": NOM, "object": "model", "owned_by": "lab"}]})
         elif self.path == "/sante":
             self.envoyer(200, {"modele": MODELE, "couches": len(COUCHES), "chemin_couches": NOM_COUCHES,
-                               "sondes": [v["nom"] for v in VECS], "couche_norme": COUCHE_NORME})
+                               "sondes": [v["nom"] for v in VECS], "couche_norme": COUCHE_NORME, "plan": PLAN})
         else:
             self.envoyer(404, {"error": {"message": "inconnu"}})
 
@@ -1628,11 +1943,18 @@ class Gestionnaire(BaseHTTPRequestHandler):
         if self.path.rstrip("/") not in ("/v1/chat/completions", "/chat/completions"):
             return self.envoyer(404, {"error": {"message": "inconnu"}})
         sortie = getattr(self.server, "sortie", None)
+        patience = None
         try:
             corps = self.lire_corps()
+            if corps.get("stream"):
+                patience = Patience(self)
             id_req, message, raison, usage, lignes = generer(corps, sortie, self.connection)
         except Exception as e:  # l'erreur part à l'agent et dans le journal
             journal("requetes.jsonl", {"t": time.time(), "erreur": repr(e)}, sortie)
+            if patience and patience.finir():   # flux déjà ouvert : l'erreur part dedans
+                self.wfile.write(b"data: " + json.dumps({"error": {"message": str(e), "type": "server_error"}}).encode() + b"\n\n")
+                self.close_connection = True
+                return None
             return self.envoyer(400, {"error": {"message": str(e), "type": "invalid_request_error",
                                                 "code": "context_length_exceeded" if isinstance(e, DebordementContexte)
                                                 else None, "param": "messages"}})
@@ -1644,11 +1966,8 @@ class Gestionnaire(BaseHTTPRequestHandler):
                                       "choices": [{"index": 0, "message": message, "finish_reason": raison}],
                                       "usage": usage})
         # Flux : tout le message en un seul morceau (la génération est déjà finie).
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "close")
-        self.end_headers()
+        if not patience.finir():
+            self.entetes_flux()
         delta = {"role": "assistant"}
         if message.get("content"):
             delta["content"] = message["content"]
@@ -1692,7 +2011,7 @@ def principal():
         if os.path.exists(chemin):
             os.unlink(chemin)
     initialiser()
-    journal("requetes.jsonl", {"t": time.time(), "demarrage": MODELE, "couches": len(COUCHES),
+    journal("requetes.jsonl", {"t": time.time(), "demarrage": MODELE, "couches": len(COUCHES), "plan": PLAN,
                                "sondes": [v["nom"] for v in VECS], "mode": "canaux" if CANAUX else "socket unique"})
     if CANAUX:
         # La socket d'administration n'apparaît qu'une fois les poids chargés : le daemon l'attend.

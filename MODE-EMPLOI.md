@@ -30,8 +30,8 @@ Ensuite : construire les images (agent Alpine, modèle), vérifier l'isolation, 
 
 ## 1. Installation (une fois)
 
-1. **Prérequis** : Linux avec Podman rootless, nftables, systemd, Python 3.11+ avec numpy ; une carte graphique de 24 Go
-   (développé sur AMD 7900, ROCm) ; les poids de `Qwen/Qwen3.5-9B` téléchargés.
+1. **Prérequis** : Linux avec Podman rootless, nftables, systemd, Python 3.11+ avec numpy  ; de préférence une carte graphique
+   de 24 Go (développé sur AMD 7900, ROCm), sinon le processeur (voir 1 bis) ; les poids de `Qwen/Qwen3.5-9B` téléchargés.
 2. **Installer le banc** (root, une fois, puis après chaque modification du code du banc) :
    ```bash
    sudo bash banc/installer-root.sh
@@ -42,6 +42,24 @@ Ensuite : construire les images (agent Alpine, modèle), vérifier l'isolation, 
 3. **Servir les pages** : `./serve.sh` puis ouvrir `http://127.0.0.1:8778/banc.html`.
 4. **Banc technique** : construire les images *agent* et *modèle*, indiquer le dossier des poids, puis
    « Vérifier l'isolation ». Un essai ne démarre jamais si l'isolation n'est pas vérifiée (échec fermé).
+
+### 1 bis. Carte graphique ou processeur
+
+Page **Banc → Ressources allouées → Calcul du modèle** :
+
+- **Carte graphique, sinon processeur** (par défaut) ; **carte graphique seulement** (refuse de démarrer si elle est occupée
+  ou absente) ; **processeur et mémoire vive**.
+- La ligne « Si on lance … maintenant » dit où irait le modèle, et pourquoi. Le réglage vaut au prochain chargement du modèle.
+- **Couches par paquet** : sert seulement si le modèle ne tient pas en mémoire. Une partie des couches reste alors en mémoire,
+  les autres sont lues du disque à chaque mot, par paquets. 0 = automatique.
+
+Ordre de grandeur pour Qwen3.5-9B (Ryzen 5900X, disque NVMe) : ~0,5 s par mot avec ~18 Go de mémoire vive libre ; ~6 s par mot
+avec 8 Go. Une requête d'agent lit environ 9 000 mots : plusieurs minutes par requête en mémoire, des heures par paquets. Sur un
+portable, prendre un modèle plus petit de la même famille : `Qwen/Qwen3.5-0.8B` (1,6 Go), `-2B` (4,3 Go) ou
+`-4B` (8,7 Go), à saisir dans Banc → Modèles. Si le 9B n'est pas téléchargé, les sessions prennent le modèle présent. Les cartes NVIDIA ne sont pas prises en charge (processeur).
+
+Un chemin appartient au modèle sur lequel il a été trouvé : sur un autre, il porte la mention « autre modèle » et n'est ni suivi
+ni réglable.
 
 ## 2. Préparer une session
 
@@ -162,7 +180,7 @@ Commun à la Surveillance, au Rapport et à la Composition.
 
 Sous chaque chemin coché (Surveillance et Composition), un curseur règle l'**activité** de ses neurones, sur l'essai suivi :
 
-> Nouveau : testé sur un mini-réseau et un cockpit simulé, pas encore sur le modèle complet.
+> Nouveau : le réglage est vérifié sur le modèle complet (processeur) ; son effet sur le comportement n'a pas encore été étudié.
 
 | Réglage | Effet |
 |---|---|

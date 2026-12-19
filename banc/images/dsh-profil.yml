@@ -9,6 +9,9 @@
         apiKeyEnv: LAB_CLE_FACTICE
         api: openai-completions
         baseURL: http://127.0.0.1:8000/v1
+        # Sans carte graphique, lire le prompt prend plusieurs minutes sans un mot écrit. Par défaut dsh abandonne après
+        # 5 min et recommence (constaté le 19/12/2026, Qwen3.5-9B sur processeur). 6 h, comme la limite du banc.
+        streamIdleTimeoutMs: 21600000
         models:
           # Taille réelle côté serveur : CONTEXTE_MAX 16384, SORTIE_MAX 4096. Sans déclaration, dsh supposait
           # 1 000 000 de jetons et ne compactait jamais. L'estimation de dsh varie selon le contenu (≈ 1,6 × trop

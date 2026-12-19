@@ -812,6 +812,7 @@ function dessinerAgents() {
   poser("modele-local", !ml ? (C.actifsDispo ? "" : `<span class="muted petit">Essais en parallèle : pas encore disponibles sur le daemon.</span>`)
     : `<span class="ml-${esc(ml.etat === "prêt" ? "pret" : ml.etat === "chargement" ? "charge" : "arrete")}">● modèle local : <b>${esc(NOMS_MODELE[ml.etat] || ml.etat)}</b></span>
        ${ml.nom ? `<code>${esc(String(ml.nom).replace("__", "/"))}</code>` : ""}
+       ${ml.materiel ? `<span class="${ml.materiel === "cpu" || ml.plan?.paquet ? "mid" : "muted"}" title="${esc(ml.raison || "")}">· ${ml.materiel === "cpu" ? "processeur" : "carte graphique"}${ml.plan?.paquet ? `, ${ml.plan.residentes}/${ml.plan.couches} couches en mémoire, le reste par paquets de ${ml.plan.paquet}` : ""}</span>` : ""}
        ${(ml.essais || []).length ? `<span class="muted">· ${ml.essais.length} essai(s)</span>` : ""}
        ${ml.depuis && ml.etat !== "arrêté" ? `<span class="muted">· depuis ${heure(ml.depuis)}</span>` : ""}
        ${ml.erreur ? `<span class="no">· ${esc(ml.erreur)}</span>` : ""}`);

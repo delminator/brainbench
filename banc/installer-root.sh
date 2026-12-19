@@ -19,10 +19,10 @@ echo "== 2. Utilisateur isolé labia (sans mot de passe, sans shell)"
 if ! id labia >/dev/null 2>&1; then
   useradd -m -s /sbin/nologin -c "Lab - conteneurs isoles" labia
 fi
-usermod -aG video,render labia            # accès au GPU (ROCm)
+for g in video render; do getent group $g >/dev/null && usermod -aG $g labia; done   # accès au GPU (ROCm), s'il y en a un
 grep -q '^labia:' /etc/subuid || usermod --add-subuids 600000-665535 --add-subgids 600000-665535 labia
 if command -v selinuxenabled >/dev/null && selinuxenabled; then
-  setsebool -P container_use_devices on   # SELinux : /dev/kfd et /dev/dri dans les conteneurs
+  [ ! -e /dev/kfd ] || setsebool -P container_use_devices on   # SELinux : /dev/kfd et /dev/dri dans les conteneurs
 fi
 
 echo "== 3. Isolation réseau (nftables), chargée à chaque démarrage"
@@ -32,6 +32,11 @@ install -m 644 "$SRC/controle/labia-nft.service" /etc/systemd/system/labia-nft.s
 systemctl daemon-reload
 systemctl enable labia-nft.service
 systemctl restart labia-nft.service
+
+if ! ss -lun | grep '127\.0\.0\.53' >/dev/null; then
+  echo "!! systemd-resolved ne répond pas sur 127.0.0.53 : le pare-feu n'autorise que lui pour le DNS, donc la construction" >&2
+  echo "   des images et le téléchargement du modèle échoueraient. Sur Debian : apt install systemd-resolved, puis relancer." >&2
+fi
 
 echo "== 4. Dossiers partagés (labia écrit, $HUMAIN lit et écrit via ACL)"
 install -d -o labia -g labia -m 750 $R

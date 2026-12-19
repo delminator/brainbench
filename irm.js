@@ -1,5 +1,5 @@
-/* Vue IRM (D21) : chaque couche est une image de 128 × 96 pixels, un pixel par neurone MLP (12 288) ; les 32
-   couches forment une mosaïque 8 × 4 (de L0 en haut à gauche à L31 en bas à droite). Le serveur du modèle n'envoie
+/* Vue IRM (D21) : chaque couche est une image, un pixel par neurone MLP ; les couches forment une mosaïque de 8 par
+   rangée. Les tailles viennent du modèle affiché (D24) ; Qwen3.5-9B : 32 couches de 128 × 96 = 12 288 neurones. Le serveur du modèle n'envoie
    qu'UNE image par pas (atlas : une ligne par couche, 8 bits, 128 = 0) ; le navigateur la colore et la découpe.
    - Mise en page « ressemblance » : neurones rangés selon la direction qu'ils écrivent dans le flux résiduel (mêmes
      axes pour toutes les couches : des faisceaux d'une couche à l'autre). Calculée par le serveur (carte-neurones).
@@ -14,15 +14,30 @@ const IRM = {
   contrastes: [], contraste: null, d: null, ordreC: null, voirContraste: localStorage.getItem("irm-voir-contraste") !== "0",
   img: null, ctxImg: null, survol: null, form: false, raf: 0, dernier: 0,
   // D22 : pile isométrique, cartes d'entrée/sortie (flux résiduel), cartes masquées, liens de pixel à pixel
-  vue: localStorage.getItem("irm-vue") || "pile", masquees: new Set(JSON.parse(localStorage.getItem("irm-masquees")
-    || JSON.stringify(Array.from({length: 32}, (_, i) => String(i)).filter(p => !["0", "15", "31"].includes(p))))),   // par défaut : entrée, L0, L15, L31, sortie
+  vue: localStorage.getItem("irm-vue") || "pile", masquees: new Set(),   // remplies par irmDims
   zoom: +(localStorage.getItem("irm-zoom") || 1), couchee: localStorage.getItem("irm-couchee") !== "0", res: null, resDisp: null, resEch: [], liensRec: [], defil: 0, cases: {}, inv: null, invC: null, ctxRes: null, nLiens: 0,
 };
-const IRM_RES = 4096, IRM_RL = 64;   // flux résiduel : 4 096 dimensions -> image 64 × 64
-// Plans de la pile : "E" (entrée = plongement du mot), 0..31 (neurones MLP), "S" (sortie = flux résiduel final)
-const IRM_PLANS = ["E", ...Array.from({length: 32}, (_, i) => i), "S"];
+// Tailles du modèle affiché, posées par irmDims : couches, neurones par couche (image haut × larg), flux résiduel
+let IRM_C = 0, IRM_N = 0, IRM_H = 0, IRM_L = 0, IRM_LIGNES = 0, IRM_RES = 0, IRM_RH = 0, IRM_RL = 0;
+// Plans de la pile : "E" (entrée = plongement du mot), 0, 1, 2… (neurones MLP), "S" (sortie = flux résiduel final)
+let IRM_PLANS = [];
+const IRM_COLS = 8;
+function irmGrille(n) { let h = Math.floor(Math.sqrt(n)); while (n % h) h--; return [h, n / h]; }   // même règle que grille() dans serveur.py
+const irmPlansDefaut = () => { const g = [0, Math.floor((IRM_C - 1) / 2), IRM_C - 1]; return Array.from({length: IRM_C}, (_, i) => i).filter(i => !g.includes(i)).map(String); };   // première, milieu, dernière
+/* Adapte la vue au modèle affiché ; rien à faire tant que les tailles ne changent pas. */
+function irmDims(C_ = RES.couches || IRM_C || 32, N_ = RES.nParCouche || IRM_N || 12288, R_ = IRM_RES || 4096) {
+  if (R_ !== IRM_RES) { IRM_RES = R_; [IRM_RH, IRM_RL] = irmGrille(R_); IRM.ctxRes = null; IRM.res = null; IRM.resDisp = null; IRM.cases = {}; }
+  if (C_ === IRM_C && N_ === IRM_N) return;
+  IRM_C = C_; IRM_N = N_; [IRM_H, IRM_L] = irmGrille(N_); IRM_LIGNES = Math.ceil(C_ / IRM_COLS);
+  IRM_PLANS = ["E", ...Array.from({length: C_}, (_, i) => i), "S"];
+  Object.assign(IRM, {perm: null, inv: null, permEssai: "", n: 0, vals: null, disp: null, res: null, resDisp: null, ctxImg: null, ctxRes: null,
+                      cases: {}, liensRec: [], contraste: null, d: null, ordreC: null, invC: null, defil: 0});
+  const garde = +(localStorage.getItem("irm-couches") || 32) === C_ && localStorage.getItem("irm-masquees");   // choix fait pour un autre modèle : oublié
+  IRM.masquees = new Set(garde ? JSON.parse(garde) : irmPlansDefaut());
+}
+function irmGarderPlans() { localStorage.setItem("irm-couches", IRM_C); localStorage.setItem("irm-masquees", JSON.stringify([...IRM.masquees])); }
+irmDims();
 const plansVisibles = () => IRM_PLANS.filter(p => !IRM.masquees.has(String(p)));
-const IRM_C = 32, IRM_N = 12288, IRM_H = 96, IRM_L = 128, IRM_COLS = 8, IRM_LIGNES = 4;
 
 function irmActif() { return typeof G !== "undefined" && G.mode === "irm"; }
 
@@ -32,6 +47,7 @@ function irmActif() { return typeof G !== "undefined" && G.mode === "irm"; }
 function irmRelu() { return typeof ENR !== "undefined" && !!ENR.relu; }
 function irmRelecture() {
   const a = pasAffiche(); if (!a) return;
+  irmDims();
   const disp = new Float32Array(IRM_C * IRM_N), liens = [], t = performance.now();
   const src = G.persist ? pasCumules(a).map(p => [p, 0.6]) : RES.pas.slice(Math.max(0, a.k - (G.remanence || 0)), a.k + 1).map((p, j, arr) => [p, 1 - (arr.length - 1 - j) / ((G.remanence || 0) + 1)]);
   for (const [p, f] of src) {
@@ -47,6 +63,7 @@ function irmRelecture() {
 }
 
 async function irmCharger() {
+  irmDims();
   const essai = irmRelu() ? ENR.relu.meta.essai : RES.essai;   // carte des neurones : celle de l'essai d'origine
   if (!essai) return;
   if (IRM.permEssai !== essai) {
@@ -79,6 +96,7 @@ async function irmCharger() {
     for (const [n, j, w] of der.atlas.liens_sortie || []) IRM.liensRec.push({t, de: [IRM_C - 1, n], vers: ["S", j], w});
     if (IRM.liensRec.length > 4000) IRM.liensRec.splice(0, IRM.liensRec.length - 4000);
     if (der.atlas.residu) {
+      irmDims(undefined, undefined, der.atlas.residu.dim);
       try {
         const rr = await fetch(`${API}/essai/${encodeURIComponent(essai)}/residu?n=${der.atlas.n}`);
         if (rr.ok) {
@@ -106,10 +124,14 @@ async function irmChoisirContraste(nom) {
   try {
     const b = await (await fetch(`${API}/contraste/${encodeURIComponent(nom)}.bin`)).arrayBuffer();
     const h = new Uint16Array(b), d = new Float32Array(h.length);
+    if (h.length !== IRM_C * IRM_N) {
+      alert(`Contraste « ${nom} » calculé sur un modèle d'une autre taille (${h.length.toLocaleString("fr")} neurones au lieu de ${(IRM_C * IRM_N).toLocaleString("fr")}) : pas affichable ici.`);
+      IRM.contraste = null; dessinerGraphe(); return;
+    }
     for (let i = 0; i < h.length; i++) d[i] = f16(h[i]);
     IRM.d = d;
     // ordre « contraste » : pour chaque couche, neurones du plus actif en A (d < 0) au plus actif en B (d > 0)
-    const ordre = new Uint16Array(IRM_C * IRM_N);
+    const ordre = new Uint32Array(IRM_C * IRM_N);
     for (let c = 0; c < IRM_C; c++) {
       const idx = Array.from({length: IRM_N}, (_, j) => j).sort((x, y) => d[c * IRM_N + x] - d[c * IRM_N + y]);
       ordre.set(idx, c * IRM_N);
@@ -125,7 +147,7 @@ function f16(h) {   // demi-précision -> nombre
   return e === 0 ? s * 2 ** -14 * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * 2 ** (e - 15) * (1 + f / 1024);
 }
 
-/* pixel (couche c, rang p dans l'image : ligne * 128 + colonne) -> neurone, selon la mise en page */
+/* pixel (couche c, rang p dans l'image : ligne * largeur + colonne) -> neurone, selon la mise en page */
 function irmNeurone(c, p) {
   if (IRM.mise === "contraste" && IRM.ordreC) {
     const x = Math.floor(p % IRM_L), y = Math.floor(p / IRM_L);   // colonnes de gauche (A) à droite (B)
@@ -161,7 +183,7 @@ function couleurK(k, d, dm, val) {   // couleur d'un pixel : fond de contraste +
   return [r, gg, b];
 }
 
-function caseCouche(c) {   // image 128 × 96 d'une couche (seulement pour les cartes réellement dessinées)
+function caseCouche(c) {   // image d'une couche (seulement pour les cartes réellement dessinées)
   const cv = IRM.cases[c] || (IRM.cases[c] = Object.assign(document.createElement("canvas"), {width: IRM_L, height: IRM_H}));
   const ctx = cv.getContext("2d"), im = ctx.createImageData(IRM_L, IRM_H), px = im.data;
   const d = IRM.voirContraste ? IRM.d : null, dm = IRM.contraste ? Math.max(0.5, Math.min(3, IRM.contraste.d_max)) : 1;
@@ -173,9 +195,9 @@ function caseCouche(c) {   // image 128 × 96 d'une couche (seulement pour les c
   return cv;
 }
 
-function caseResidu(ligne) {   // image 64 × 64 du flux résiduel (0 = entrée, 32 = sortie)
-  const cle = "r" + ligne, cv = IRM.cases[cle] || (IRM.cases[cle] = Object.assign(document.createElement("canvas"), {width: IRM_RL, height: IRM_RL}));
-  const ctx = cv.getContext("2d"), im = ctx.createImageData(IRM_RL, IRM_RL), px = im.data;
+function caseResidu(ligne) {   // image du flux résiduel (0 = entrée, IRM_C = sortie)
+  const cle = "r" + ligne, cv = IRM.cases[cle] || (IRM.cases[cle] = Object.assign(document.createElement("canvas"), {width: IRM_RL, height: IRM_RH}));
+  const ctx = cv.getContext("2d"), im = ctx.createImageData(IRM_RL, IRM_RH), px = im.data;
   for (let j = 0; j < IRM_RES; j++) {
     const [r, g, b] = couleurK(0, null, 1, IRM.resDisp ? IRM.resDisp[ligne * IRM_RES + j] : 0), o = j * 4;
     px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = 255;
@@ -271,7 +293,7 @@ function plan2xy(geo, i, u, v) {   // u, v dans [0, 1] sur le plan i de la pile
 
 function bout(geo, plan, idx) {   // extrémité d'un lien : [plan, neurone ou dimension] -> point à l'écran
   const i = geo.vis.indexOf(plan); if (i < 0) return null;
-  if (plan === "E" || plan === "S") return plan2xy(geo, i, ((idx % IRM_RL) + 0.5) / IRM_RL, (Math.floor(idx / IRM_RL) + 0.5) / IRM_RL);
+  if (plan === "E" || plan === "S") return plan2xy(geo, i, ((idx % IRM_RL) + 0.5) / IRM_RL, (Math.floor(idx / IRM_RL) + 0.5) / IRM_RH);
   const p = irmPixel(plan, idx); if (p < 0) return null;
   return plan2xy(geo, i, ((p % IRM_L) + 0.5) / IRM_L, (Math.floor(p / IRM_L) + 0.5) / IRM_H);
 }
@@ -378,7 +400,7 @@ function pileSous(e, g) {
     const dd = geo.couchee ? 2 * (Y - geo.cy) / geo.W : 2 * (X - geo.cx) / geo.W, u = (s + dd) / 2, v = (s - dd) / 2;
     if (u < 0 || v < 0 || u >= 1 || v >= 1) continue;
     const plan = geo.vis[i];
-    if (plan === "E" || plan === "S") return {plan, dim: Math.floor(v * IRM_RL) * IRM_RL + Math.floor(u * IRM_RL), px: X, py: Y, r};
+    if (plan === "E" || plan === "S") return {plan, dim: Math.floor(v * IRM_RH) * IRM_RL + Math.floor(u * IRM_RL), px: X, py: Y, r};
     const p = Math.floor(v * IRM_H) * IRM_L + Math.floor(u * IRM_L);
     return {c: plan, n: irmNeurone(plan, p), px: X, py: Y, r};
   }
@@ -432,13 +454,14 @@ function dessinerBarreIRM() {
   const boite = $("g-irm"); if (!boite) return;
   boite.hidden = !irmActif();
   if (!irmActif()) return;
+  irmDims();
   const es = essaisSession();
   const parProfil = {};
   for (const e of es) (parProfil[e.profil || "?"] = parProfil[e.profil || "?"] || []).push(e.id);
   const puces = IRM_PLANS.map(p => `<button class="mini irm-plan${IRM.masquees.has(String(p)) ? " masquee" : ""}" data-plan="${p}" title="${p === "E" ? "carte d'entrée" : p === "S" ? "carte de sortie" : "couche " + p} : clic pour ${IRM.masquees.has(String(p)) ? "l'afficher" : "la masquer (elle n'est plus calculée)"}">${p}</button>`).join("");
   poser(boite, `<span class="res-bascule" role="group" aria-label="Vue">
       <button class="mini ${IRM.vue === "pile" ? "actif" : ""}" data-ivue="pile" title="Cartes empilées en perspective, entrée en haut, sortie en bas, liens de pixel à pixel">pile 3D</button>
-      <button class="mini ${IRM.vue === "mosaique" ? "actif" : ""}" data-ivue="mosaique" title="Les 32 couches côte à côte (8 × 4)">mosaïque</button></span>
+      <button class="mini ${IRM.vue === "mosaique" ? "actif" : ""}" data-ivue="mosaique" title="Les ${IRM_C} couches côte à côte">mosaïque</button></span>
     <button class="mini ${IRM.couchee ? "actif" : ""}" data-icouchee="1" ${IRM.vue === "pile" ? "" : "hidden"} title="Pile couchée (entrée à gauche, sortie à droite) ou debout (entrée en haut)">${IRM.couchee ? "↔ couchée" : "↕ debout"}</button>
     <span class="res-bascule" role="group" aria-label="Zoom" ${IRM.vue === "pile" ? "" : "hidden"}>
       <button class="mini" data-izoom="0.75" title="Zoom arrière (Ctrl + molette) : voir plus de couches et les chemins qui se prolongent">−</button>
@@ -473,8 +496,8 @@ function dessinerBarreIRM() {
     if (t.dataset.plan || t.dataset.plans) {
       if (t.dataset.plan) { const k = t.dataset.plan; IRM.masquees.has(k) ? IRM.masquees.delete(k) : IRM.masquees.add(k); }
       else if (t.dataset.plans === "tout") IRM.masquees.clear();
-      else { IRM.masquees = new Set(IRM_PLANS.map(String).filter(p => !["E", "S", "0", "15", "31"].includes(p))); }
-      localStorage.setItem("irm-masquees", JSON.stringify([...IRM.masquees])); IRM.defil = 0; boite.dataset.h = ""; dessinerGraphe();
+      else IRM.masquees = new Set(irmPlansDefaut());
+      irmGarderPlans(); IRM.defil = 0; boite.dataset.h = ""; dessinerGraphe();
     }
     if (t.dataset.imise) { IRM.mise = t.dataset.imise; localStorage.setItem("irm-mise", IRM.mise); dessinerGraphe(); }
     if (t.id === "irm-nouveau") { IRM.form = !IRM.form; dessinerGraphe(); }

@@ -47,7 +47,7 @@ function preparerGraphe() {
    <div class="g-barre">
     <span class="res-bascule" role="group" aria-label="Mode">
      <button class="mini" data-gmode="direct" title="L'essai suivi, pendant que le modèle écrit (ou la dernière requête)">● direct</button>
-     <button class="mini" data-gmode="irm" title="Chaque couche = une image, un pixel par neurone (12 288) ; 32 images en mosaïque, avec rémanence et cartes de contraste">IRM</button>
+     <button class="mini" data-gmode="irm" title="Chaque couche = une image, un pixel par neurone ; en pile ou en mosaïque, avec rémanence et cartes de contraste">IRM</button>
      <button class="mini" data-gmode="comparer" title="Superposer plusieurs essais et trouver les nœuds qu'ils partagent">chemins communs</button></span>
     <span id="g-temps" class="g-temps"></span>
     <label class="petit muted" title="Combien de pas un nœud reste visible après s'être allumé (il pâlit)">rémanence
@@ -856,7 +856,7 @@ async function nommerSelection() {
     + "-" + Date.now().toString(36).slice(-4);
   const note = prompt("Note (facultatif) : d'où vient cette zone, sur quel essai, quel moment ?", RES.req ? `essai ${RES.essai}, ${RES.req}` : "") || "";
   const r = await poserEtiquettes([...G.etiquettes, {id, nom: nom.trim(), couleur: couleurs[G.etiquettes.length % couleurs.length],
-                                                     noeuds: noeudsSelection().slice(0, 32), note, visible: true}]);
+                                                     noeuds: noeudsSelection().slice(0, 32), note, visible: true, modele: modeleVu()}]);
   if (r) G.selection.clear();
   dessinerGraphe();
 }

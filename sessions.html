@@ -43,6 +43,8 @@ const badge = (e, detail) => `<span class="badge e-${esc(e)}" title="${esc(detai
 async function rafraichir() {
   try {
     etat = await lire("etat"); bandeauDaemon(true, etat.t);
+    const noms = (etat.modeles || []).map(m => m.nom.replace("__", "/"));   // même règle que reglage() dans le daemon
+    DEFAUTS.depot_hf = noms.length && !noms.includes("Qwen/Qwen3.5-9B") ? noms[0] : "Qwen/Qwen3.5-9B";
     sessions = await lire("sessions"); contextes = await lire("contextes"); utilisateurs = await lire("utilisateurs");
     try { detecteurs = await lire("detecteurs"); biais = await lire("biais"); } catch { /* facultatif */ }
   } catch { bandeauDaemon(false); return; }

@@ -22,8 +22,8 @@ maj_bureau() {
 }
 
 if [ "${1:-}" = "--desinstaller" ]; then
-  rm -f "$BIN" "$APPS/brainbench.desktop" "$ICONES/scalable/apps/brainbench.svg"
   "$BIN" --arreter 2>/dev/null || true
+  rm -f "$BIN" "$APPS/brainbench.desktop" "$ICONES/scalable/apps/brainbench.svg"
   maj_bureau
   vert "Lanceur et icône retirés."
   echo "Le banc lui-même (utilisateur labia, /srv/labia, règles nftables, service) est gardé : il contient vos données."
@@ -41,8 +41,8 @@ for c in python3 systemctl ss xdg-open; do command -v "$c" >/dev/null || manque+
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' || manque+=("python3 ≥ 3.11")
 if [ ${#manque[@]} -gt 0 ]; then rouge "Manquant : ${manque[*]}"; exit 1; fi
 if ls /dev/kfd >/dev/null 2>&1; then vert "Carte AMD (ROCm) détectée : /dev/kfd."
-elif command -v nvidia-smi >/dev/null; then jaune "Carte NVIDIA détectée : l'image du modèle est prévue pour ROCm (AMD) ; il faudra l'adapter (Containerfile.modele)."
-else jaune "Aucune carte graphique ROCm détectée : le banc s'installe, mais le modèle local ne pourra pas tourner (agents par API seulement)."; fi
+elif command -v nvidia-smi >/dev/null; then jaune "Carte NVIDIA détectée : pas prise en charge (ROCm seulement) : le modèle local tournera sur le processeur, lentement."
+else jaune "Aucune carte graphique ROCm détectée : le modèle local tournera sur le processeur (lent ; préférer un petit modèle)."; fi
 
 # 2. Partie système (root) : utilisateur isolé labia, nftables, /srv/labia, daemon
 if [ "${1:-}" != "--lanceur" ]; then
@@ -69,7 +69,7 @@ echo
 vert "Fini. Étapes suivantes, dans la page qui s'ouvre (onglet « Machine et images ») :"
 echo "  1. Ressources allouées : plafonds de mémoire graphique, RAM, cœurs, essais simultanés (indispensable sur une machine louée)."
 echo "  2. Construire les deux images (agent Alpine, modèle) puis « Vérifier » l'isolation réseau."
-echo "  3. Télécharger le modèle (Qwen/Qwen3.5-9B par défaut), puis lancer un essai depuis le cockpit."
+echo "  3. Télécharger le modèle (Qwen/Qwen3.5-9B par défaut ; sans carte graphique, plutôt Qwen/Qwen3.5-2B), puis lancer un essai depuis le cockpit."
 echo "Le dossier du dépôt doit rester ici ($LAB) ; s'il est déplacé, relancer ./install.sh --lanceur."
 read -r -p "Ouvrir Brainbench maintenant ? [O/n] " ok
 case "${ok:-o}" in [oOyY]*) "$BIN" ;; esac
